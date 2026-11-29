@@ -21,6 +21,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from app.config import settings
 from app.utils.llm import get_resilient_model
 from app.models.state import AgentState
+from app.tools.tool_executor import extract_text_content
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ async def sql_builder(state: AgentState) -> dict[str, Any]:
     ]
 
     response = await model.ainvoke(messages)
-    content = response.content
+    content = extract_text_content(response.content)
 
     # Validate the generated SQL
     try:
@@ -95,6 +96,17 @@ async def sql_builder(state: AgentState) -> dict[str, Any]:
 
             if not sql_upper.startswith("SELECT"):
                 raise ValueError("SQL must start with SELECT")
+
+            if "1=1" in sql_upper.replace(" ", ""):
+                raise ValueError("Unsafe SQL detected: contains tautology 1=1")
+
+            # Enforce that generated queries strictly isolate data to the authenticated company
+            is_refusal = any(k in sql_upper for k in ("AS ERROR", "AS ERROR_MESSAGE", "WHERE 1 = 0", "WHERE 1=0"))
+            has_table = any(f"FROM {tbl}" in sql_upper for tbl in ("TRANSACTION", "INVOICE", "BILL", "PAYMENT", "JOURNAL_ENTRY", "ACCOUNT", "CUSTOMER", "SUPPLIER", "LINE"))
+            if has_table and not is_refusal:
+                pattern = r"\bcompany_id\s*(=|in)\s*\(?\s*" + str(company_id) + r"\b"
+                if not re.search(pattern, sql, re.IGNORECASE):
+                    raise ValueError(f"Tenant isolation violated: missing company_id = {company_id}")
 
             logger.info("Generated SQL: %s", sql[:200])
             return {

@@ -38,6 +38,9 @@ You have access to tools to look up suppliers, bills, and accounts.
 USE the tools to resolve supplier names to IDs and look up bill details
 rather than asking the user for IDs.
 
+CRITICAL RULE — NO DATABASE IDS IN CHAT:
+NEVER display internal database IDs (such as '(ID: 35)', 'ID: 7', or 'supplier ID: 35') to the user in any chat message. Always refer to suppliers, accounts, or bills by their human-readable name or reference number only.
+
 CRITICAL INSTRUCTION: To create a bill, you MUST call the `create_bill_action` tool with the extracted data.
 
 When the user wants to CREATE a bill/expense, extract:
@@ -194,7 +197,13 @@ async def expense_agent(state: AgentState) -> dict[str, Any]:
                 account_name=acct_name or "Uncategorized",
             ))
 
-        total = sum(li.amount for li in line_items)
+        # Prioritize legible final amount stated on the document/tool args over computer recalculation
+        extracted_total = extracted.get("total_amount") if extracted else None
+        stated_total = data.get("totalAmount") or data.get("total_amount") or extracted_total
+        if stated_total is not None and float(stated_total) > 0:
+            total = float(stated_total)
+        else:
+            total = sum(li.amount for li in line_items)
 
         # Resolve supplier (fallback if tools didn't resolve)
         supplier_name = data.get("supplierName", data.get("supplier_name", ""))

@@ -26,7 +26,7 @@ public class ChatThreadMessage {
     @Column(name = "role")
     private String role;
 
-    @Column(name = "content")
+    @Column(name = "content", columnDefinition = "text")
     private String content;
 
     @Column(name = "created_at", nullable = false, updatable = false)

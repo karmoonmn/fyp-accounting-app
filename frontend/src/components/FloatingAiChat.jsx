@@ -37,6 +37,15 @@ function formatMarkdown(text) {
     .replace(/\n/g, '<br/>')
 }
 
+function parseUserMessage(rawText) {
+  if (!rawText) return { fileName: null, text: '' }
+  const match = rawText.match(/^\[(?:Uploaded|Attached)(?: file)?:\s*([^\]]+)\]\n?([\s\S]*)$/)
+  if (match) {
+    return { fileName: match[1].trim(), text: (match[2] || '').trim() }
+  }
+  return { fileName: null, text: rawText }
+}
+
 /* ─── Confirmation Card ────────────────────────────────────────────────────── */
 
 function ConfirmationCard({ action, onConfirm, onCancel, onModify }) {
@@ -151,33 +160,44 @@ export default function FloatingAiChat() {
   }, [open, messages, isLoading])
 
   async function send(text) {
-    if (isSendingRef.current) return
+    if (isSendingRef.current || isLoading) return
     const trimmed = (text ?? input).trim()
-    if (!trimmed && !selectedFile) return
-    if (isLoading) return
+    const fileToSend = selectedFile
+    if (!trimmed && !fileToSend) return
 
     isSendingRef.current = true
+    setIsLoading(true)
+    setInput('')
+    setSelectedFile(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+
     const freshToken = await getFreshToken()
     if (!freshToken) {
       isSendingRef.current = false
+      setIsLoading(false)
+      setInput(trimmed)
+      setSelectedFile(fileToSend)
       return
     }
-    const userText = trimmed || `[Uploaded: ${selectedFile?.name}]`
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: userText }])
-    setInput('')
+    const userText = fileToSend
+      ? (trimmed ? `[Uploaded: ${fileToSend.name}]\n${trimmed}` : `[Uploaded: ${fileToSend.name}]`)
+      : trimmed
+    setMessages((prev) => [
+      ...prev,
+      { id: `u-${Date.now()}`, role: 'user', text: userText, fileName: fileToSend?.name || null },
+    ])
 
     if (pendingAction && (pendingAction.status === 'completed' || pendingAction.status === 'cancelled')) {
       setPendingAction(null)
     }
 
-    setIsLoading(true)
     try {
       const formData = new FormData()
       formData.append('message', userText)
       formData.append('company_id', companyId.toString())
       formData.append('auth_token', freshToken)
       if (threadId) formData.append('thread_id', threadId)
-      if (selectedFile) formData.append('file', selectedFile)
+      if (fileToSend) formData.append('file', fileToSend)
 
       const res = await fetch(`${API_BASE}/api/agent/chat`, {
         method: 'POST',
@@ -192,13 +212,16 @@ export default function FloatingAiChat() {
       setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', text: data.response || 'I processed your request.' }])
       if (data.requires_confirmation && data.proposed_action) {
         setPendingAction(data.proposed_action)
+        const resolvedTid = data.thread_id || threadId
+        if (resolvedTid) {
+          sessionStorage.setItem(`pending_action_${resolvedTid}`, JSON.stringify(data.proposed_action))
+        }
       }
     } catch (err) {
       setMessages((prev) => [...prev, { id: `e-${Date.now()}`, role: 'assistant', text: `Sorry, an error occurred: ${err.message}` }])
     } finally {
       setIsLoading(false)
       isSendingRef.current = false
-      setSelectedFile(null)
     }
   }
 
@@ -206,7 +229,12 @@ export default function FloatingAiChat() {
     if (!threadId) return
     const freshToken = await getFreshToken()
     setIsLoading(true)
-    setPendingAction(prev => ({ ...prev, status: 'completed' }))
+    setPendingAction((prev) => {
+      if (!prev) return prev
+      const updated = { ...prev, status: 'completed' }
+      sessionStorage.setItem(`pending_action_${threadId}`, JSON.stringify(updated))
+      return updated
+    })
 
     try {
       const res = await fetch(`${API_BASE}/api/agent/confirm/${threadId}`, {
@@ -227,7 +255,12 @@ export default function FloatingAiChat() {
     if (!threadId) return
     const freshToken = await getFreshToken()
     setIsLoading(true)
-    setPendingAction(prev => ({ ...prev, status: 'cancelled' }))
+    setPendingAction((prev) => {
+      if (!prev) return prev
+      const updated = { ...prev, status: 'cancelled' }
+      sessionStorage.setItem(`pending_action_${threadId}`, JSON.stringify(updated))
+      return updated
+    })
 
     try {
       const res = await fetch(`${API_BASE}/api/agent/cancel/${threadId}`, {
@@ -354,14 +387,26 @@ export default function FloatingAiChat() {
           style={{ backgroundImage: 'radial-gradient(circle at 50% 0%, rgba(15,118,110,0.03) 0%, transparent 50%)' }}
         >
           <div className="space-y-4">
-            {messages.map((m) =>
-              m.role === 'user' ? (
-                <div key={m.id} className="flex justify-end animate-[fadeSlideUp_0.25s_ease-out]">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-lg bg-gradient-to-br from-[#0F766E] to-[#0d6d66] px-4 py-3 text-[14px] font-medium text-white shadow-md shadow-[#0F766E]/20">
-                    {m.text}
+            {messages.map((m) => {
+              if (m.role === 'user') {
+                const parsed = parseUserMessage(m.text)
+                const attachedFile = m.fileName || parsed.fileName
+                const displayText = parsed.text
+                return (
+                  <div key={m.id} className="flex justify-end animate-[fadeSlideUp_0.25s_ease-out]">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-lg bg-gradient-to-br from-[#0F766E] to-[#0d6d66] px-4 py-3 text-[14px] font-medium text-white shadow-md shadow-[#0F766E]/20">
+                      {attachedFile && (
+                        <div className={`flex items-center gap-2 rounded-xl bg-white/15 px-3 py-2 text-[12px] font-semibold text-white ring-1 ring-white/20 ${displayText ? 'mb-2' : ''}`}>
+                          <HiOutlineDocumentArrowUp className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{attachedFile}</span>
+                        </div>
+                      )}
+                      {displayText && <div className="whitespace-pre-wrap">{displayText}</div>}
+                    </div>
                   </div>
-                </div>
-              ) : (
+                )
+              }
+              return (
                 <div key={m.id} className="flex justify-start gap-3 animate-[fadeSlideUp_0.25s_ease-out]">
                   <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0F766E]/10 to-[#14B8A6]/10 ring-1 ring-[#0F766E]/20 shadow-sm">
                     <HiOutlineSparkles className="h-4 w-4 text-[#0F766E]" />
@@ -371,7 +416,7 @@ export default function FloatingAiChat() {
                   </div>
                 </div>
               )
-            )}
+            })}
 
             {/* Quick prompts */}
             {messages.length === 1 && (
@@ -459,13 +504,12 @@ export default function FloatingAiChat() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
-                  send()
+                  if (!isLoading) send()
                 }
               }}
               placeholder="Message AI Assistant…"
               rows={1}
               className="min-h-[46px] max-h-[140px] flex-1 resize-none rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3 text-[14px] text-[#111827] placeholder-[#9CA3AF] focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0F766E]/10 transition-all shadow-inner"
-              disabled={isLoading}
             />
             <button
               type="button"

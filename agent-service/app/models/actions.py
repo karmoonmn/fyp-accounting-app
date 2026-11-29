@@ -49,6 +49,9 @@ class ProposedAction(BaseModel):
     due_date: Optional[str] = None
     customer_id: Optional[int] = None
     customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    customer_email: Optional[str] = None
+    customer_address: Optional[str] = None
     supplier_id: Optional[int] = None
     supplier_name: Optional[str] = None
     memo: Optional[str] = None

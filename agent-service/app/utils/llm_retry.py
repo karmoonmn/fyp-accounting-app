@@ -22,8 +22,6 @@ import logging
 import re
 from typing import Any, Callable, Awaitable, Optional
 
-from app.config import get_api_key
-
 logger = logging.getLogger(__name__)
 
 # Retry config
@@ -76,19 +74,24 @@ async def invoke_with_retry(
 
                 if attempt < max_retries:
                     if call_factory and is_rate_limit:
-                        # Factory mode: next call will use a new key automatically
                         delay = KEY_SWAP_DELAY
-                        next_key = get_api_key()  # Advance the rotation
+                        try:
+                            from app.utils.llm import rotate_on_rate_limit
+                            rotate_on_rate_limit()
+                        except Exception:
+                            pass
                         logger.warning(
-                            "Rate limited (attempt %d/%d). "
-                            "Rotating to next API key, retrying in %.1fs...",
-                            attempt + 1, max_retries + 1, delay,
+                            "⚠️ [LLM Retry] Rate limit reached on entire chain (attempt %d/%d). "
+                            "Switched to next key/model, retrying in %.1fs...",
+                            attempt + 1,
+                            max_retries + 1,
+                            delay,
                         )
                     elif is_server_error:
                         # Server overload: wait a bit and retry with same key
                         delay = 5.0 * (attempt + 1)  # 5s, 10s, 15s
                         logger.warning(
-                            "Server unavailable (attempt %d/%d). Retrying in %.1fs...",
+                            "⚠️ [LLM Retry] Server unavailable (attempt %d/%d). Retrying in %.1fs...",
                             attempt + 1, max_retries + 1, delay,
                         )
                     else:
@@ -97,19 +100,19 @@ async def invoke_with_retry(
                         if delay is None:
                             delay = FALLBACK_DELAY
                         logger.warning(
-                            "Rate limited (attempt %d/%d). Retrying in %.1fs...",
+                            "⚠️ [LLM Retry] Rate limited (attempt %d/%d). Retrying in %.1fs...",
                             attempt + 1, max_retries + 1, delay,
                         )
 
                     await asyncio.sleep(delay)
                 else:
                     logger.error(
-                        "Rate limited — all %d retries exhausted.",
+                        "❌ [LLM Retry] Rate limited — all %d retries exhausted. Underlying error: %s",
                         max_retries + 1,
+                        error_str,
                     )
                     raise RuntimeError(
-                        "⏳ All API keys are rate-limited. "
-                        "Please wait a moment and try again."
+                        f"⏳ All API keys are rate-limited. Please wait a moment and try again. ({error_str})"
                     ) from e
             else:
                 # Non-rate-limit error — don't retry

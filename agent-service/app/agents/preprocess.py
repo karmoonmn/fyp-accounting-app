@@ -61,7 +61,7 @@ async def preprocess_node(state: AgentState) -> dict[str, Any]:
             else f"[Extracted from PDF: {extracted_data}]"
         )
 
-    # Apply PII masking
+    # Apply PII masking on user input and text sent to Gemini
     masked_input, pii_mapping = mask_pii(processed_input)
 
     return {
@@ -70,6 +70,41 @@ async def preprocess_node(state: AgentState) -> dict[str, Any]:
         "messages": [HumanMessage(content=masked_input)],
         "response_metadata": {"pii_mapping": pii_mapping},
     }
+
+
+def _normalize_extracted_data(data: dict) -> dict:
+    """Normalize single-party invoice data so customer name, phone, email, and address are assigned properly."""
+    if not isinstance(data, dict):
+        return data
+
+    doc_type = data.get("document_type")
+    if doc_type == "invoice":
+        # If only one party name was found, map it to customer_name
+        if not data.get("customer_name") and data.get("vendor_name"):
+            data["customer_name"] = data["vendor_name"]
+            data["vendor_name"] = None
+
+        # If phone was put in vendor_phone or notes, map it to customer_phone
+        if not data.get("customer_phone"):
+            if data.get("vendor_phone"):
+                data["customer_phone"] = data["vendor_phone"]
+                data["vendor_phone"] = None
+            elif data.get("notes"):
+                candidate = str(data["notes"]).strip()
+                digits = [c for c in candidate if c.isdigit()]
+                if len(digits) >= 7 and len(candidate) <= 30:
+                    data["customer_phone"] = candidate
+                    data["notes"] = None
+
+        # If doc_number contains an address (e.g. 'Blk 315 Sembawang Vista...'), map to customer_address
+        if not data.get("customer_address") and data.get("doc_number"):
+            candidate = str(data["doc_number"]).strip()
+            addr_keywords = ["blk", "block", "street", "st", "ave", "avenue", "road", "rd", "vista", "drive", "dr", "#"]
+            if any(kw in candidate.lower() for kw in addr_keywords):
+                data["customer_address"] = candidate
+                data["doc_number"] = None
+
+    return data
 
 
 async def _process_image(image_bytes: bytes, context: str) -> dict | None:
@@ -84,9 +119,13 @@ async def _process_image(image_bytes: bytes, context: str) -> dict | None:
                 "You are an expert financial document parser. "
                 "Extract all structured data from this document image. "
                 "Identify: document type (invoice, bill, or bank statement), vendor name, "
-                "customer name, document number, date, due date, line items "
+                "customer name, customer phone number (customer_phone), customer email (customer_email), "
+                "customer address (customer_address), vendor phone number (vendor_phone), "
+                "document number, date, due date, line items "
                 "(description, quantity, unit price, amount), total amount, tax details (tax amount or percentage), "
                 "and any notes/memo. "
+                "For invoices: if there is only one name and contact info on the document, map them to customer_name, customer_phone, and customer_address, "
+                "unless the document explicitly labels them as vendor or supplier. "
                 f"Additional context from user: {context}"
             )},
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
@@ -96,7 +135,7 @@ async def _process_image(image_bytes: bytes, context: str) -> dict | None:
     try:
         structured_model = model.with_structured_output(DocumentExtractionResult)
         result: DocumentExtractionResult = await structured_model.ainvoke([message])
-        return result.model_dump()
+        return _normalize_extracted_data(result.model_dump())
     except Exception:
         logger.exception("Image extraction failed, falling back to raw text extraction.")
         raw = await model.ainvoke([message])
@@ -134,7 +173,10 @@ async def _structure_pdf_text(pdf_text: str, context: str) -> dict | None:
             "The following text was extracted from a PDF document. "
             "Extract all structured financial data from it. "
             "Identify document type (invoice, bill, or bank statement), vendor name, "
-            "invoice/document number, transaction date, amount, and tax details.\n\n"
+            "customer name, customer phone number (customer_phone), customer email (customer_email), "
+            "customer address (customer_address), invoice/document number, transaction date, amount, and tax details. "
+            "For invoices: if there is only one name and contact info on the document, map them to customer_name, customer_phone, and customer_address, "
+            "unless the document explicitly labels it as a vendor or supplier.\n\n"
             f"PDF Text:\n{pdf_text}\n\n"
             f"Additional context: {context}"
         )
@@ -143,7 +185,7 @@ async def _structure_pdf_text(pdf_text: str, context: str) -> dict | None:
     try:
         structured_model = model.with_structured_output(DocumentExtractionResult)
         result: DocumentExtractionResult = await structured_model.ainvoke([message])
-        return result.model_dump()
+        return _normalize_extracted_data(result.model_dump())
     except Exception:
         logger.exception("PDF structuring failed.")
         return {"raw_text": pdf_text, "document_type": "unknown"}

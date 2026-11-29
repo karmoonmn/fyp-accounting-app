@@ -26,9 +26,9 @@ logger = logging.getLogger(__name__)
 
 @tool
 async def search_customers(query: str) -> str:
-    """Search for customers by name. Returns a JSON list of matching
-    customers with their IDs and names. Use this when the user mentions
-    a customer name and you need to find the matching customer ID."""
+    """Search for customers by name or phone number. Returns a JSON list of matching
+    customers with their IDs, names, and phone numbers. Use this when the user mentions
+    a customer name or phone number and you need to find the matching customer ID."""
     # NOTE: auth_token and company_id are injected at runtime via tool_executor
     raise NotImplementedError("Must be called via tool_executor with injected credentials")
 
@@ -171,11 +171,15 @@ class LineItemArgs(BaseModel):
     accountName: Optional[str] = Field(None, description="The name of the account chosen.")
 
 class CreateInvoiceArgs(BaseModel):
-    docNumber: str = Field(description="The invoice number.")
+    docNumber: str = Field(description="The exact invoice number provided by the user. Do NOT prepend 'INV-' or any prefix unless the user explicitly typed it.")
     txnDate: Optional[str] = Field(None, description="Transaction date YYYY-MM-DD")
     dueDate: Optional[str] = Field(None, description="Due date YYYY-MM-DD")
     customerId: Optional[int] = Field(None, description="The customer ID if known.")
     customerName: Optional[str] = Field(None, description="MUST provide the raw customer name if customerId is missing or unknown.")
+    customerPhone: Optional[str] = Field(None, description="The customer phone number if present on the document.")
+    customerEmail: Optional[str] = Field(None, description="The customer email if present on the document.")
+    customerAddress: Optional[str] = Field(None, description="The customer address if present on the document.")
+    totalAmount: Optional[float] = Field(None, description="The legible total amount stated on the document. Always prioritize this legible final amount.")
     lines: List[LineItemArgs] = Field(default_factory=list, description="List of items.")
 
 @tool(args_schema=CreateInvoiceArgs)
@@ -185,6 +189,10 @@ async def create_invoice_action(
     dueDate: Optional[str] = None,
     customerId: Optional[int] = None,
     customerName: Optional[str] = None,
+    customerPhone: Optional[str] = None,
+    customerEmail: Optional[str] = None,
+    customerAddress: Optional[str] = None,
+    totalAmount: Optional[float] = None,
     lines: Optional[list] = None
 ) -> str:
     """USE THIS TOOL TO CREATE AN INVOICE."""
@@ -197,6 +205,7 @@ class CreateBillArgs(BaseModel):
     dueDate: Optional[str] = Field(None, description="Due date YYYY-MM-DD")
     supplierId: Optional[int] = Field(None, description="The supplier ID if known.")
     supplierName: Optional[str] = Field(None, description="MUST provide the raw supplier name if supplierId is missing or unknown.")
+    totalAmount: Optional[float] = Field(None, description="The legible total amount stated on the document. Always prioritize this legible final amount.")
     lines: List[LineItemArgs] = Field(default_factory=list, description="List of items with description, amount, and accountId.")
 
 @tool(args_schema=CreateBillArgs)
@@ -206,6 +215,7 @@ async def create_bill_action(
     dueDate: Optional[str] = None,
     supplierId: Optional[int] = None,
     supplierName: Optional[str] = None,
+    totalAmount: Optional[float] = None,
     lines: Optional[list] = None
 ) -> str:
     """USE THIS TOOL TO CREATE A BILL OR EXPENSE."""

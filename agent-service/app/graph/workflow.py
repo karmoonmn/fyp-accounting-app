@@ -24,6 +24,7 @@ from app.agents.analytics_agent import analytics_agent
 from app.agents.validation_agent import validation_agent
 from app.agents.out_of_scope import out_of_scope_agent
 from app.agents.response_checker import response_checker
+from app.security.pii_masker import unmask_pii
 from app.clients import spring_boot_client
 from app.utils.message_trimmer import trim_messages_for_llm
 
@@ -46,9 +47,38 @@ async def commit_action(state: AgentState) -> dict:
 
     try:
         if action_type == "CREATE_INVOICE":
+            if not proposed.get("customer_id") and proposed.get("customer_name"):
+                cust_name = proposed["customer_name"].strip()
+                cust_phone = proposed.get("customer_phone", "")
+                cust_email = proposed.get("customer_email", "")
+                cust_addr = proposed.get("customer_address", "")
+                if cust_name and cust_name.lower() != "unknown customer":
+                    customers = await spring_boot_client.list_customers(token, company_id)
+                    matched = next(
+                        (c for c in customers if (
+                            (cust_phone and c.get("phone") and str(c.get("phone")).strip() == str(cust_phone).strip())
+                            or (c.get("name", "").strip().lower() == cust_name.lower())
+                        )),
+                        None,
+                    )
+                    if matched:
+                        proposed = {**proposed, "customer_id": matched["id"]}
+                    else:
+                        new_customer = await spring_boot_client.create_customer(
+                            {
+                                "name": cust_name,
+                                "email": cust_email,
+                                "phoneNum": cust_phone,
+                                "addr": cust_addr,
+                            },
+                            token,
+                            company_id,
+                        )
+                        proposed = {**proposed, "customer_id": new_customer.get("id")}
+
             payload = _build_invoice_payload(proposed)
             result = await spring_boot_client.create_invoice(payload, token, company_id)
-            msg = f"✅ Invoice **#{result.get('docNumber', 'NEW')}** created successfully! (ID: {result.get('id')})"
+            msg = f"✅ Invoice **#{result.get('docNumber', 'NEW')}** created successfully!"
 
         elif action_type == "DELETE_INVOICE":
             target_id = proposed.get("target_id")
@@ -58,7 +88,7 @@ async def commit_action(state: AgentState) -> dict:
         elif action_type == "CREATE_BILL":
             payload = _build_bill_payload(proposed)
             result = await spring_boot_client.create_bill(payload, token, company_id)
-            msg = f"✅ Bill **#{result.get('docNumber', 'NEW')}** created successfully! (ID: {result.get('id')})"
+            msg = f"✅ Bill **#{result.get('docNumber', 'NEW')}** created successfully!"
 
         elif action_type == "DELETE_BILL":
             target_id = proposed.get("target_id")
@@ -70,7 +100,12 @@ async def commit_action(state: AgentState) -> dict:
 
     except Exception as e:
         logger.exception("Commit failed for %s", action_type)
-        msg = f"❌ Failed to execute action: {e}"
+        err_str = str(e)
+        if "DOC_NUMBER_EXISTS" in err_str or "already exists" in err_str.lower():
+            doc_num = proposed.get("doc_number", "")
+            msg = f"❌ An invoice with number **{doc_num}** already exists in your account. Please create the invoice with a different number."
+        else:
+            msg = f"❌ Failed to execute action: {e}"
 
     return {
         "final_response": msg,
@@ -172,11 +207,24 @@ async def human_confirmation_node(state: AgentState) -> dict:
     if not proposed:
         return {}
 
+    final_resp = state.get("final_response", "Please confirm the action.")
+
+    # ── Secure restoration: unmask before interrupt so user and action payload receive actual details ──
+    metadata = state.get("response_metadata") or {}
+    pii_mapping = metadata.get("pii_mapping") or {}
+    if pii_mapping:
+        final_resp = unmask_pii(final_resp, pii_mapping)
+        if proposed:
+            import json
+            proposed_str = json.dumps(proposed)
+            unmasked_proposed_str = unmask_pii(proposed_str, pii_mapping)
+            proposed = json.loads(unmasked_proposed_str)
+
     # This call suspends the graph until resumed externally
     user_decision = interrupt({
         "type": "confirmation_required",
         "proposed_action": proposed,
-        "message": state.get("final_response", "Please confirm the action."),
+        "message": final_resp,
     })
 
     # When resumed, user_decision contains the ConfirmationSignal
@@ -225,11 +273,11 @@ def route_classification(state: AgentState) -> str:
     return route_map.get(classification, "out_of_scope")
 
 
-def route_after_validation(state: AgentState) -> str:
-    """Route after validation — to confirmation if action exists, else to response checker."""
+def route_after_response_checker(state: AgentState) -> str:
+    """Route after response checker: if action pending confirmation, go to human_confirmation, else END."""
     if state.get("proposed_action") and state.get("confirmation_status") == "pending":
         return "human_confirmation"
-    return "response_checker"
+    return "end"
 
 
 def route_after_confirmation(state: AgentState) -> str:
@@ -321,13 +369,16 @@ def build_graph() -> StateGraph:
     graph.add_edge("invoice_agent", "validation")
     graph.add_edge("expense_agent", "validation")
 
-    # After validation → confirmation or response checker
+    # After validation → response_checker (unmasks PII before human confirmation)
+    graph.add_edge("validation", "response_checker")
+
+    # After response_checker → human confirmation (if action pending) or END
     graph.add_conditional_edges(
-        "validation",
-        route_after_validation,
+        "response_checker",
+        route_after_response_checker,
         {
             "human_confirmation": "human_confirmation",
-            "response_checker": "response_checker",
+            "end": END,
         },
     )
 
@@ -346,7 +397,6 @@ def build_graph() -> StateGraph:
     graph.add_edge("rag_agent", "response_checker")
     graph.add_edge("analytics_agent", "response_checker")
     graph.add_edge("out_of_scope", "response_checker")
-    graph.add_edge("response_checker", END)
 
     return graph
 

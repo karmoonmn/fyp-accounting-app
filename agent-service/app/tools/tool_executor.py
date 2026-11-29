@@ -33,18 +33,22 @@ def extract_text_content(content) -> str:
     - A plain string: "Hello world"
     - A list of parts: [{'type': 'text', 'text': 'Hello', 'extras': {...}}]
 
-    This function normalises both to a plain string.
+    This function normalises both to a plain string and filters out
+    duplicate consecutive text blocks before joining.
     """
     if isinstance(content, str):
         return content
     if isinstance(content, list):
         text_parts = []
         for part in content:
+            text = ""
             if isinstance(part, dict):
-                text_parts.append(part.get("text", ""))
+                text = part.get("text", "")
             elif isinstance(part, str):
-                text_parts.append(part)
-        return "\n".join(p for p in text_parts if p)
+                text = part
+            if text and (not text_parts or text_parts[-1].strip() != text.strip()):
+                text_parts.append(text)
+        return "\n".join(text_parts)
     return str(content) if content else ""
 
 
@@ -67,7 +71,10 @@ async def _execute_tool(
         if tool_name == "search_customers":
             query = tool_args.get("query", "").lower()
             customers = await spring_boot_client.list_customers(token, company_id)
-            result = [c for c in customers if query in c.get("name", "").lower()]
+            result = [
+                c for c in customers
+                if query in c.get("name", "").lower() or query in str(c.get("phone", "")).lower()
+            ]
 
         elif tool_name == "list_all_customers":
             result = await spring_boot_client.list_customers(token, company_id)
@@ -213,8 +220,10 @@ async def run_agent_with_tools(
 
         # If no tool calls → the model produced a final text answer
         if not response.tool_calls:
+            clean_text = extract_text_content(response.content)
+            response.content = clean_text
             logger.info("Tool loop finished after %d iteration(s)", iteration + 1)
-            return extract_text_content(response.content), messages
+            return clean_text, messages
 
         # Process each tool call
         logger.info(

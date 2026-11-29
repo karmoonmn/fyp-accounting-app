@@ -49,8 +49,30 @@ class DocumentExtractionResult(BaseModel):
     document_type: Literal["invoice", "bill", "bank_statement", "receipt", "unknown"] = Field(
         description="The detected document type (invoice, bill, bank statement, receipt, or unknown)."
     )
-    vendor_name: str | None = Field(default=None, description="Vendor / supplier name.")
-    customer_name: str | None = Field(default=None, description="Customer name.")
+    vendor_name: str | None = Field(
+        default=None,
+        description="Vendor / supplier name. On an invoice, if only one party/person name appears without explicit vendor/supplier/from labels, leave this empty."
+    )
+    customer_name: str | None = Field(
+        default=None,
+        description="Customer / client name. On an invoice, if there is only one party/person name (e.g. handwritten contractor slip or quotation), ALWAYS map that name here unless explicitly labeled as vendor/supplier."
+    )
+    customer_phone: str | None = Field(
+        default=None,
+        description="Customer contact phone number if present on the document (e.g. +65 82575774). Do NOT put this in notes."
+    )
+    customer_email: str | None = Field(
+        default=None,
+        description="Customer email address if present on the document."
+    )
+    customer_address: str | None = Field(
+        default=None,
+        description="Customer billing or job site address if present on the document (e.g. Blk 315 Sembawang Vista #07-175). Do NOT confuse this with the invoice number."
+    )
+    vendor_phone: str | None = Field(
+        default=None,
+        description="Vendor / supplier contact phone number if present on the document."
+    )
     doc_number: str | None = Field(default=None, description="Invoice, bill, or reference number.")
     date: str | None = Field(default=None, description="Transaction date (YYYY-MM-DD).")
     due_date: str | None = Field(default=None, description="Due date (YYYY-MM-DD).")
@@ -61,7 +83,7 @@ class DocumentExtractionResult(BaseModel):
     total_amount: float | None = Field(default=None, description="Total transaction amount.")
     tax_amount: float | None = Field(default=None, description="Tax or VAT amount.")
     tax_details: str | None = Field(default=None, description="Tax rate, tax breakdown, or tax details.")
-    notes: str | None = Field(default=None, description="Any memo or notes.")
+    notes: str | None = Field(default=None, description="Any memo or notes other than phone numbers.")
 
 
 class LineItemExtraction(BaseModel):

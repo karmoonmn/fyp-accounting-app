@@ -1,8 +1,20 @@
 """Agent Service Configuration — loads from .env"""
 
+from pathlib import Path
 from pydantic_settings import BaseSettings
-from typing import Optional
+from typing import Optional, Literal
 
+GeminiModel = Literal[
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-1.5-flash",
+    "gemini-1.5-flash-8b",
+    "gemini-1.5-pro",
+]
 
 class Settings(BaseSettings):
     """Central configuration for the multi-agent financial system."""
@@ -11,7 +23,18 @@ class Settings(BaseSettings):
     google_api_key: str = "not-set"
     google_api_keys: str = "" # Comma-separated list of keys
     # gemini_model: str = "gemini-2.5-flash"
-    gemini_model: str = "gemini-2.5-flash-lite"
+
+    gemini_model: GeminiModel = "gemini-2.5-flash-lite"
+
+    # Models attempted when the primary model hits a rate limit
+    gemini_fallback_models: list[GeminiModel] = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash",
+        "gemini-2.5-flash",
+        "gemini-1.5-flash",
+        "gemini-1.5-pro",
+    ]
 
     # ── Spring Boot Backend ───────────────────────────────────
     spring_boot_base_url: str = "http://localhost:8080"
@@ -30,30 +53,30 @@ class Settings(BaseSettings):
     supabase_url: Optional[str] = None
     supabase_service_key: Optional[str] = None
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    model_config = {
+        "env_file": [
+            ".env",
+            str(Path(__file__).resolve().parent.parent / ".env"),
+        ],
+        "env_file_encoding": "utf-8",
+        "extra": "ignore",
+    }
 
 
 
 settings = Settings()
 
-import itertools
-import threading
-
-_key_cycle = None
-_key_lock = threading.Lock()
-
 def get_api_key() -> str:
-    """Return the next Google API key in the rotation."""
-    global _key_cycle
-    with _key_lock:
-        if _key_cycle is None:
-            # Parse keys from google_api_keys (comma-separated)
-            keys = [k.strip() for k in settings.google_api_keys.split(",") if k.strip()]
-            # Fallback to single key if multiple are not provided
-            if not keys and settings.google_api_key and settings.google_api_key != "not-set":
-                keys = [settings.google_api_key.strip()]
-            # If still no keys, use a placeholder
-            if not keys:
-                keys = ["not-set"]
-            _key_cycle = itertools.cycle(keys)
-        return next(_key_cycle)
+    """Return the currently active Google API key (sticky, only rotates when rate-limited)."""
+    try:
+        from app.utils.llm import get_current_api_key
+        return get_current_api_key()
+    except Exception:
+        keys = [
+            k.strip()
+            for k in settings.google_api_keys.split(",")
+            if k.strip()
+        ]
+        if not keys and settings.google_api_key != "not-set":
+            keys = [settings.google_api_key.strip()]
+        return keys[0] if keys else "not-set"

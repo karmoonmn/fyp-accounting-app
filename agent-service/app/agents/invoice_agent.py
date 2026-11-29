@@ -25,6 +25,7 @@ from app.models.state import AgentState
 from app.tools.accounting_tools import INVOICE_TOOLS
 from app.tools.tool_executor import run_agent_with_tools
 from app.utils.message_trimmer import prepare_messages_for_llm
+from app.security.pii_masker import unmask_pii
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +40,30 @@ You have access to tools to look up customers, invoices, and accounts.
 USE the tools to resolve customer names to IDs and look up invoice details
 rather than asking the user for IDs.
 
+CRITICAL RULE — NO DATABASE IDS IN CHAT:
+NEVER display internal database IDs (such as '(ID: 35)', 'ID: 7', or 'customer ID: 35') to the user in any chat message. Always refer to customers, suppliers, accounts, or invoices by their human-readable name or document number only (e.g. say "I found a customer named Edison.", NEVER say "I found a customer named Edison (ID: 35).").
+
+CRITICAL RULE — EXACT INVOICE NUMBER:
+- Save the invoice number EXACTLY as given by the user or document without adding any prefix or suffix.
+- NEVER add 'INV-', 'INV', '#', or leading zeros if the user did not explicitly provide them.
+- If the user provides '001', the docNumber MUST be '001' (NOT 'INV-001').
+- If the user provides '123', the docNumber MUST be '123'.
+- If the user provides 'ABC-99', the docNumber MUST be 'ABC-99'.
+
+CRITICAL RULE — DUPLICATE INVOICE NUMBER CHECK:
+- You must NEVER create an invoice with an invoice number that already exists in the company's account.
+- Before calling `create_invoice_action`, check if the invoice number already exists using `list_all_invoices`.
+- If an invoice with that docNumber already exists:
+  DO NOT call `create_invoice_action`.
+  Instead, send a message to the user: "An invoice with number **{docNumber}** already exists in your account. Please provide a new invoice number."
+
 CRITICAL INSTRUCTION: To create an invoice, you MUST call the `create_invoice_action` tool with the extracted data.
 
 When the user wants to CREATE an invoice, extract:
-- docNumber (required, invoice number — accept ANY format the user provides, e.g. "260607", "INV-001", "ABC123" are ALL valid. Do NOT reject or question the format.)
+- docNumber (required, invoice number — save EXACTLY as provided by the user, do NOT prefix with 'INV-')
 - txnDate (transaction date, default to today if not specified, format: YYYY-MM-DD)
 - dueDate (optional, format: YYYY-MM-DD)
-- customerId or customerName (don't ask user for customerId or customerName if not provided, if provided use search_customers tool to resolve names to IDs) 
+- customerId, customerName, customerPhone, customerEmail, and customerAddress (if customerId is not known, search existing customers using search_customers tool by name or phone number. If customer does not exist yet, pass customerName, customerPhone, customerEmail, customerAddress to create_invoice_action — do NOT call create_customer directly, as the user must confirm creating the new customer first)
 - lines: list of {description, quantity, unitPrice}
 
 you can create an invoice without a customer ID.
@@ -55,7 +73,8 @@ get_invoice_details tools to fetch the data, then present it clearly.
 
 When the user wants to DELETE, confirm the invoice ID.
 
-If extracted_data from a document upload is available, use it directly.
+If extracted_data from a document upload is available, use it directly. If there is only one name or contact info in the extracted data, map them to customerName, customerPhone, and customerAddress (unless explicitly labeled as a vendor or supplier).
+CRITICAL: Always prioritize the legible final total amount and line amounts extracted from the document. Do NOT recalculate or modify the stated final total when creating the invoice or handling follow-up responses. Pass totalAmount to create_invoice_action.
 
 Once you have gathered enough information to create an invoice, CALL the `create_invoice_action` tool.
 If the user asks you to modify or update an invoice that you just proposed but hasn't been confirmed yet, you MUST CALL the `create_invoice_action` tool AGAIN with the updated data. DO NOT just reply with text.
@@ -73,6 +92,9 @@ If information is still missing after using tools, ask the user for it.
 def _get_model():
     return get_resilient_model(temperature=0.1)
 
+def _cell(text: str, max_len: int = 60) -> str:
+    t = " ".join(str(text).split())  # strip newlines/extra spaces
+    return t if len(t) <= max_len else t[: max_len - 1].rstrip() + "…"
 
 async def invoice_agent(state: AgentState) -> dict[str, Any]:
     """
@@ -101,6 +123,16 @@ async def invoice_agent(state: AgentState) -> dict[str, Any]:
             SystemMessage(content=f"Extracted document data:\n{json.dumps(extracted, indent=2)}")
         )
 
+    # If we have pending context with previous invoice data (e.g. from a duplicate number retry), inject it
+    pending_ctx = state.get("pending_context") or {}
+    pending_data = pending_ctx.get("pending_data")
+    metadata = state.get("response_metadata") or {}
+    pii_mapping = metadata.get("pii_mapping") or pending_ctx.get("pii_mapping") or {}
+    if pending_data:
+        messages.append(
+            SystemMessage(content=f"Previously collected invoice data:\n{json.dumps(pending_data, indent=2)}")
+        )
+
     original_msg_count = len(messages)
 
     # Run the tool-calling loop — the model may call search_customers,
@@ -126,7 +158,11 @@ async def invoice_agent(state: AgentState) -> dict[str, Any]:
             "final_response": content,
             "messages": new_msgs,
             "pending_intent": "INVOICE_PROCESS",
-            "pending_context": {"awaiting": "user_details"},
+            "pending_context": {
+                "awaiting": "user_details",
+                "pending_data": pending_data,
+                "pii_mapping": pii_mapping,
+            },
         }
 
     action = parsed.get("action", "").lower()
@@ -159,66 +195,237 @@ async def invoice_agent(state: AgentState) -> dict[str, Any]:
 
     # ── Write operations — build ProposedAction ───────────────
     if action == "create":
+        # Merge with pending_data if some fields were omitted in this turn
+        if pending_data:
+            if not data.get("lines") and pending_data.get("lines"):
+                data["lines"] = pending_data["lines"]
+            if not data.get("totalAmount") and pending_data.get("totalAmount"):
+                data["totalAmount"] = pending_data["totalAmount"]
+            if not data.get("customerName") and pending_data.get("customerName"):
+                data["customerName"] = pending_data["customerName"]
+            if not data.get("customerPhone") and pending_data.get("customerPhone"):
+                data["customerPhone"] = pending_data["customerPhone"]
+            if not data.get("customerEmail") and pending_data.get("customerEmail"):
+                data["customerEmail"] = pending_data["customerEmail"]
+            if not data.get("customerAddress") and pending_data.get("customerAddress"):
+                data["customerAddress"] = pending_data["customerAddress"]
+            if not data.get("customerId") and pending_data.get("customerId"):
+                data["customerId"] = pending_data["customerId"]
+
+        # ── Ensure exact invoice number without hallucinated "INV-" prefix ──
+        raw_doc = str(data.get("docNumber") or data.get("doc_number") or "").strip()
+        user_input = state.get("user_input", "")
+
+        # If model added an 'INV-' prefix, but the user/document never typed 'INV-'
+        import re
+        if raw_doc.upper().startswith("INV-"):
+            bare_num = raw_doc[4:].strip()
+            user_has_inv_prefix = bool(re.search(r"\bINV-", user_input, re.IGNORECASE))
+            doc_has_inv_prefix = bool(extracted and re.search(r"\bINV-", str(extracted.get("doc_number", "")), re.IGNORECASE))
+            if not user_has_inv_prefix and not doc_has_inv_prefix:
+                raw_doc = bare_num
+                data["docNumber"] = bare_num
+
+        doc_num = raw_doc or "NEW"
+
+        logger.info("Invoice duplicate check started")
+        logger.info("Extracted data: %s", extracted)
+        logger.info("Parsed invoice data: %s", data)
+        logger.info("User input: %s", user_input)
+        logger.info("Raw invoice number: '%s'", raw_doc)
+
+        # ── Check duplicate invoice number in Spring Boot ──
+        if raw_doc and raw_doc != "NEW":
+            try:
+                existing_invoices = await spring_boot_client.list_invoices(token, company_id)
+                duplicate = next(
+                    (inv for inv in existing_invoices if str(inv.get("docNumber", "")).strip().lower() == raw_doc.lower()),
+                    None,
+                )
+                if duplicate:
+                    dup_msg = (
+                        f"An invoice with number **{raw_doc}** already exists in your account. "
+                        f"Please provide a new invoice number."
+                    )
+                    new_msgs = messages[original_msg_count:] + [AIMessage(content=dup_msg)]
+                    return {
+                        "final_response": dup_msg,
+                        "messages": new_msgs,
+                        "pending_intent": "INVOICE_PROCESS",
+                        "pending_context": {
+                            "awaiting": "doc_number",
+                            "pending_data": data,
+                            "pii_mapping": pii_mapping,
+                        },
+                    }
+            except Exception as e:
+                logger.warning("Failed to check duplicate invoice number: %s", e)
+
         line_items = []
         for line in data.get("lines", []):
             qty = float(line.get("quantity", 1))
             price = float(line.get("unitPrice", line.get("unit_price", 0)))
+            stated_amt = line.get("amount")
+            if stated_amt is not None and float(stated_amt) > 0:
+                amt = float(stated_amt)
+            else:
+                amt = round(qty * price, 2)
+
             line_items.append(LineItemAction(
                 description=line.get("description", ""),
                 quantity=qty,
                 unit_price=price,
-                amount=round(qty * price, 2),
+                amount=amt,
             ))
 
-        total = sum(li.amount for li in line_items)
+        # Prioritize legible final amount stated on the document/tool args over computer recalculation
+        extracted_total = extracted.get("total_amount") if extracted else None
+        stated_total = data.get("totalAmount") or data.get("total_amount") or extracted_total
+        if stated_total is not None and float(stated_total) > 0:
+            total = float(stated_total)
+        else:
+            total = sum(li.amount for li in line_items)
 
         # The model should have already resolved customer via tools,
         # but fall back to manual lookup if needed
         customer_name = data.get("customerName", data.get("customer_name", ""))
+        customer_phone = data.get("customerPhone", data.get("customer_phone", ""))
+        customer_email = data.get("customerEmail", data.get("customer_email", ""))
+        customer_address = data.get("customerAddress", data.get("customer_address", ""))
         customer_id = data.get("customerId", data.get("customer_id"))
 
-        if customer_name and not customer_id:
+        if extracted:
+            if not customer_name:
+                customer_name = extracted.get("customer_name") or extracted.get("vendor_name") or ""
+
+            ext_phone = extracted.get("customer_phone") or extracted.get("vendor_phone")
+            if ext_phone and (not customer_phone or "<" in str(customer_phone) or "[" in str(customer_phone) or "_NUMBER_" in str(customer_phone)):
+                customer_phone = ext_phone
+                data["customerPhone"] = ext_phone
+
+            ext_email = extracted.get("customer_email") or extracted.get("vendor_email")
+            if ext_email and (not customer_email or "<" in str(customer_email) or "[" in str(customer_email) or "_EMAIL_" in str(customer_email)):
+                customer_email = ext_email
+                data["customerEmail"] = ext_email
+
+            ext_addr = extracted.get("customer_address") or extracted.get("vendor_address")
+            if ext_addr and (not customer_address or "<" in str(customer_address) or "[" in str(customer_address) or "_ADDRESS_" in str(customer_address)):
+                customer_address = ext_addr
+                data["customerAddress"] = ext_addr
+
+        if pii_mapping:
+            if customer_phone:
+                customer_phone = unmask_pii(str(customer_phone), pii_mapping)
+                data["customerPhone"] = customer_phone
+            if customer_email:
+                customer_email = unmask_pii(str(customer_email), pii_mapping)
+                data["customerEmail"] = customer_email
+            if customer_address:
+                customer_address = unmask_pii(str(customer_address), pii_mapping)
+                data["customerAddress"] = customer_address
+
+        # Check existing customers in the person table by phone or name
+        if not customer_id and (customer_phone or customer_name):
             try:
                 customers = await spring_boot_client.list_customers(token, company_id)
                 for c in customers:
-                    if c.get("name", "").lower() == customer_name.lower():
+                    if customer_phone and c.get("phone") and str(c.get("phone")).strip() == str(customer_phone).strip():
                         customer_id = c["id"]
+                        customer_name = c.get("name", customer_name)
+                        if not customer_email and c.get("email"):
+                            customer_email = c.get("email")
+                        if not customer_address and c.get("addr"):
+                            customer_address = c.get("addr")
+                        break
+                    elif customer_name and c.get("name", "").strip().lower() == customer_name.strip().lower():
+                        customer_id = c["id"]
+                        if not customer_phone and c.get("phone"):
+                            customer_phone = c.get("phone")
+                        if not customer_email and c.get("email"):
+                            customer_email = c.get("email")
+                        if not customer_address and c.get("addr"):
+                            customer_address = c.get("addr")
                         break
             except Exception:
-                pass  # Best-effort — the user can confirm/modify later
+                pass  # Best-effort
 
-        if customer_id and not customer_name:
+        # If customer_id is known, fetch any missing details (phone, email, address) from Spring Boot
+        if customer_id:
             try:
                 customers = await spring_boot_client.list_customers(token, company_id)
                 for c in customers:
-                    if str(c["id"]) == str(customer_id):
-                        customer_name = c.get("name", "")
+                    if str(c.get("id")) == str(customer_id):
+                        if not customer_name:
+                            customer_name = c.get("name", "")
+                        if not customer_phone and c.get("phone"):
+                            customer_phone = c.get("phone")
+                        if not customer_email and c.get("email"):
+                            customer_email = c.get("email")
+                        if not customer_address and c.get("addr"):
+                            customer_address = c.get("addr")
                         break
             except Exception:
                 pass
 
+        is_new_customer = bool(not customer_id and customer_name and customer_name.lower() != "unknown customer")
+
+        # Collect identified customer info strictly within scope: name, phone, email, address
+        show_name = bool(customer_name) and customer_name.lower() != "unknown customer"
+
+        details = []
+        if customer_phone:
+            details.append(f"📞 {customer_phone}")
+        if customer_email:
+            details.append(f"✉️ {customer_email}")
+        if customer_address:
+            details.append(f"📍 {customer_address}")
+
+        cust_header = ""
+        if show_name or details:
+            tag = " *(new customer, created on confirm)*" if is_new_customer else ""
+            cust_header = (
+                    f"👤 **{customer_name or 'Unknown customer'}**{tag}  \n"
+                    + "  \n".join(details)
+                    + "\n\n"
+            )
+
+        action_prompt = (
+            f"Click **Confirm** to create customer **{customer_name}** and post this invoice."
+            if is_new_customer
+            else "Click **Confirm** to post this invoice."
+        )
+
+        cust_display = customer_name or "unknown customer"
+        summary = f"Create invoice {doc_num} for {cust_display} — ${total:,.2f}"
+
         proposed = ProposedAction(
             action_type="CREATE_INVOICE",
-            summary=f"Create invoice {data.get('docNumber', 'NEW')} for {customer_name or 'unknown customer'} — ${total:,.2f}",
-            doc_number=data.get("docNumber", data.get("doc_number")),
+            summary=summary,
+            doc_number=doc_num,
             txn_date=data.get("txnDate", data.get("txn_date")),
             due_date=data.get("dueDate", data.get("due_date")),
             customer_id=int(customer_id) if customer_id else None,
             customer_name=customer_name,
+            customer_phone=customer_phone,
+            customer_email=customer_email,
+            customer_address=customer_address,
             line_items=line_items,
             total_amount=total,
         )
 
+        rows = "\n".join(
+            f"  • {_cell(li.description)} — {li.quantity} × ${li.unit_price:,.2f} = **${li.amount:,.2f}**"
+            for li in line_items
+        )
+
         confirmation_msg = (
-            f"I've prepared this invoice for you:\n\n"
-            f"**{proposed.summary}**\n\n"
-            f"Line items:\n"
-            + "\n".join(
-                f"  • {li.description} — {li.quantity} × ${li.unit_price:,.2f} = ${li.amount:,.2f}"
-                for li in line_items
-            )
-            + f"\n\n**Total: ${total:,.2f}**\n\n"
-            f"Please click **Confirm** to post it to your books."
+                f"{cust_header}"
+                f"**Invoice {doc_num}**"
+                + (f" · {proposed.txn_date}" if proposed.txn_date else "")
+                + "\n\n"
+                  f"{rows}\n\n"
+                  f"**Total: ${total:,.2f}**\n\n"
+                  f"{action_prompt}"
         )
 
         new_msgs = messages[original_msg_count:] + [AIMessage(content=confirmation_msg)]

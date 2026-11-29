@@ -83,9 +83,18 @@ def mask_pii(text: str) -> tuple[str, dict[str, str]]:
     if not results:
         return text, {}
 
-    # Build a deterministic replacement mapping
+    # Discard overlapping entity spans (longer span wins, e.g. PHONE_NUMBER over sub-spans)
+    sorted_res = sorted(results, key=lambda r: (r.start, -(r.end - r.start)))
+    filtered_results = []
+    last_end = -1
+    for r in sorted_res:
+        if r.start >= last_end:
+            filtered_results.append(r)
+            last_end = r.end
+
+    # Build a deterministic replacement mapping from right to left
     mapping: dict[str, str] = {}
-    sorted_results = sorted(results, key=lambda r: r.start, reverse=True)
+    sorted_results = sorted(filtered_results, key=lambda r: r.start, reverse=True)
 
     masked = text
     for result in sorted_results:
@@ -103,10 +112,19 @@ def unmask_pii(text: str, mapping: dict[str, str]) -> str:
     if not text:
         return text
     result = text
-    for placeholder, original in mapping.items():
-        # First try exact placeholder e.g. <US_DRIVER_LICENSE_abcd12>
-        result = result.replace(placeholder, original)
-        # LLMs sometimes strip the angle brackets when outputting JSON or markdown
-        stripped = placeholder.strip("<>")
-        result = result.replace(stripped, original)
+    if mapping:
+        for placeholder, original in mapping.items():
+            # First try exact placeholder e.g. <PHONE_NUMBER_abcd12> or [PHONE_NUMBER_abcd12]
+            result = result.replace(placeholder, original)
+
+            # Handle variations: stripped brackets or square brackets
+            inner = placeholder.strip("<>[]")
+            result = result.replace(f"<{inner}>", original)
+            result = result.replace(f"[{inner}]", original)
+            result = result.replace(inner, original)
+
+    # Clean up any dangling orphan token fragments like _NUMBER_304c6f>
+    import re
+    result = re.sub(r"_[A-Z_]*[a-f0-9]{6}>?", "", result)
+
     return result

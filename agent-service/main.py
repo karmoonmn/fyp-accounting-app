@@ -11,6 +11,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -18,7 +19,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.types import Command
 
 from app.config import settings
@@ -30,6 +31,9 @@ from app.models.api_schemas import (
 )
 from app.persistence.checkpointer import get_checkpointer
 from app.clients import spring_boot_client, ml_client
+from app.tools.tool_executor import extract_text_content
+from app.utils.llm import get_resilient_model, warmup_models
+from app.utils.llm_retry import invoke_with_retry
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -57,6 +61,9 @@ async def lifespan(app: FastAPI):
         await checkpointer.setup()
         _compiled_graph = compile_graph(checkpointer=checkpointer)
         logger.info("LangGraph workflow compiled successfully.")
+
+        # Pre-warm LLM model cache in the background so initial requests are instant
+        asyncio.create_task(warmup_models())
         yield
 
     await spring_boot_client.close_client()
@@ -82,6 +89,61 @@ app.add_middleware(
 )
 
 
+# ── Thread Title Generator ────────────────────────────────────────────────────
+
+
+async def _generate_short_title(
+    user_message: str,
+    ai_response: str = "",
+    proposed_action: Optional[dict] = None,
+    extracted_data: Optional[dict] = None,
+) -> str:
+    """Identify what the first message is about and generate a short 3-6 word thread title."""
+    context_parts = [f"User message: {user_message}"]
+    if proposed_action and isinstance(proposed_action, dict):
+        if proposed_action.get("summary"):
+            context_parts.append(f"Proposed action: {proposed_action['summary']}")
+        elif proposed_action.get("action_type"):
+            context_parts.append(f"Action type: {proposed_action['action_type']}")
+    if extracted_data and isinstance(extracted_data, dict):
+        doc_type = extracted_data.get("document_type", "")
+        vendor = extracted_data.get("vendor_name") or extracted_data.get("customer_name") or ""
+        doc_num = extracted_data.get("doc_number") or ""
+        if doc_type or vendor or doc_num:
+            context_parts.append(f"Extracted document: type={doc_type}, party={vendor}, number={doc_num}")
+    if ai_response:
+        context_parts.append(f"Assistant reply snippet: {ai_response[:200]}")
+
+    prompt_context = "\n".join(context_parts)
+
+    try:
+        messages = [
+            SystemMessage(content=(
+                "You generate concise, descriptive chat thread titles (3 to 6 words max) "
+                "for an AI accounting assistant. Identify what the user's message or task is about "
+                "(e.g., 'Invoice Creation for Acme', 'Last Month Revenue Analysis', "
+                "'3-Month Expense Forecast', 'Overdue Invoices Lookup', 'Utility Bill Recording'). "
+                "Reply with ONLY the short title — no quotes, no markdown, no trailing period."
+            )),
+            HumanMessage(content=prompt_context),
+        ]
+        res = await invoke_with_retry(
+            call_factory=lambda: get_resilient_model(temperature=0.2).ainvoke(messages)
+        )
+        raw_title = extract_text_content(res.content).strip()
+        clean_title = raw_title.strip("\"'`.").splitlines()[0].strip()
+        clean_title = clean_title.replace("**", "").replace("*", "").strip()
+        if clean_title:
+            return clean_title[:60]
+    except Exception as e:
+        logger.warning("Failed to generate AI thread title, using fallback: %s", e)
+
+    if proposed_action and isinstance(proposed_action, dict) and proposed_action.get("summary"):
+        return str(proposed_action["summary"])[:48]
+    cleaned = " ".join((user_message or "New Chat").split()).strip()
+    return (cleaned[:48] + "…") if len(cleaned) > 48 else (cleaned or "New Chat")
+
+
 # ── POST /agent/chat ─────────────────────────────────────────────────────────
 
 
@@ -98,6 +160,17 @@ async def chat(
 
     # Generate or reuse thread ID
     tid = thread_id or str(uuid.uuid4())
+
+    # If the frontend explicitly called /agent/chat with a title-generation prompt,
+    # generate the title directly without routing through the accounting classifier/out_of_scope.
+    if message.strip().startswith("Generate a very short chat title"):
+        title = await _generate_short_title(message)
+        return ChatResponse(
+            thread_id=tid,
+            response=title,
+            title=title,
+            requires_confirmation=False,
+        )
 
     # Detect input type
     input_type = "text"
@@ -127,13 +200,15 @@ async def chat(
         # Reset per-turn transient fields
         "classification": None,
         "classification_confidence": None,
-        "extracted_data": None,
         "proposed_action": None,
         "confirmation_status": None,
         "final_response": None,
-        # NOTE: pending_intent, pending_context are intentionally OMITTED
-        # so they survive across turns via the checkpointer.
+        # NOTE: pending_intent, pending_context, and extracted_data (when no new file)
+        # are intentionally OMITTED so they survive across turns via the checkpointer.
     }
+
+    if file_bytes:
+        initial_state["extracted_data"] = None
 
     config = {"configurable": {"thread_id": tid}}
 
@@ -145,9 +220,22 @@ async def chat(
         proposed = result.get("proposed_action")
         requires_confirmation = proposed is not None and result.get("confirmation_status") == "pending"
 
+        # Generate a short thread title on the first user message of a new thread
+        state_messages = result.get("messages") or []
+        human_count = sum(1 for m in state_messages if getattr(m, "type", "") == "human")
+        generated_title: Optional[str] = None
+        if human_count == 1:
+            generated_title = await _generate_short_title(
+                user_message=message,
+                ai_response=final_response,
+                proposed_action=proposed,
+                extracted_data=result.get("extracted_data"),
+            )
+
         return ChatResponse(
             thread_id=tid,
             response=final_response,
+            title=generated_title,
             requires_confirmation=requires_confirmation,
             proposed_action=proposed,
             response_metadata=result.get("response_metadata"),

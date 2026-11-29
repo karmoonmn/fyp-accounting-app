@@ -115,7 +115,11 @@ public class AgentBridgeController {
             ResponseEntity<String> response = restTemplate.postForEntity(
                     agentServiceUrl + "/agent/confirm/" + threadId, request, String.class);
 
-            persistPostConfirmation(threadId, response.getBody());
+            String action = payload != null && payload.get("action") != null
+                    ? payload.get("action").toString()
+                    : "confirm";
+            String status = "cancel".equalsIgnoreCase(action) ? "cancelled" : "completed";
+            persistPostConfirmation(threadId, response.getBody(), status);
             return ResponseEntity.ok(response.getBody());
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -139,7 +143,7 @@ public class AgentBridgeController {
             ResponseEntity<String> response = restTemplate.postForEntity(
                     agentServiceUrl + "/agent/confirm/" + threadId, request, String.class);
 
-            persistPostConfirmation(threadId, response.getBody());
+            persistPostConfirmation(threadId, response.getBody(), "cancelled");
             return ResponseEntity.ok(response.getBody());
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -169,13 +173,18 @@ public class AgentBridgeController {
         String tidStr = root.hasNonNull("thread_id") ? root.get("thread_id").asText() : fallbackThreadId;
         UUID tid = UUID.fromString(tidStr);
         String aiText = root.hasNonNull("response") ? root.get("response").asText() : null;
+        String aiTitle = root.hasNonNull("title") ? root.get("title").asText() : null;
         boolean requiresConfirmation = root.path("requires_confirmation").asBoolean(false);
         JsonNode proposedAction = root.get("proposed_action");
 
         Instant now = Instant.now();
 
+        String resolvedTitle = (aiTitle != null && !aiTitle.isBlank())
+                ? aiTitle.trim()
+                : buildDefaultTitle(userText);
+
         // 1. Upsert chat_threads using main userId (int8 / Long)
-        supabaseService.upsertThread(tid, userId, buildDefaultTitle(userText));
+        supabaseService.upsertThread(tid, userId, resolvedTitle);
 
         // 2. Insert user message row into chat_messages
         supabaseService.insertMessage(tid, "user", userText, now);
@@ -195,7 +204,7 @@ public class AgentBridgeController {
         supabaseService.upsertThreadMemory(tid, pendingIntent, pendingContext, null, aiText);
     }
 
-    private void persistPostConfirmation(String threadId, String responseBody) {
+    private void persistPostConfirmation(String threadId, String responseBody, String actionStatus) {
         if (responseBody == null || threadId == null || threadId.isBlank()) return;
         try {
             UUID tid = UUID.fromString(threadId);
@@ -207,7 +216,22 @@ public class AgentBridgeController {
                 if (aiText != null) {
                     supabaseService.insertMessage(tid, "assistant", aiText, now);
                 }
-                supabaseService.upsertThreadMemory(tid, null, null, null, aiText);
+                String updatedContext = supabaseService.getThreadMemory(tid)
+                        .map(com.example.Accounting.model.ChatThreadMemory::getPendingContext)
+                        .filter(ctx -> ctx != null && !ctx.isBlank())
+                        .map(ctx -> {
+                            try {
+                                JsonNode ctxNode = objectMapper.readTree(ctx);
+                                if (ctxNode.isObject()) {
+                                    ((com.fasterxml.jackson.databind.node.ObjectNode) ctxNode).put("status", actionStatus);
+                                    return objectMapper.writeValueAsString(ctxNode);
+                                }
+                            } catch (Exception ignored) {
+                            }
+                            return ctx;
+                        })
+                        .orElse(null);
+                supabaseService.upsertThreadMemory(tid, null, updatedContext, null, aiText);
             }
         } catch (Exception e) {
             System.err.println("Failed to persist post-confirmation chat message: " + e.getMessage());

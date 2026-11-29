@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   thread_id UUID REFERENCES chat_threads(id) ON DELETE CASCADE,
   role VARCHAR,
-  content VARCHAR,
+  content TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ
 );

@@ -31,6 +31,10 @@ class ChatResponse(BaseModel):
 
     thread_id: str = Field(description="The conversation thread ID.")
     response: str = Field(description="The agent's text response.")
+    title: Optional[str] = Field(
+        default=None,
+        description="Short generated thread title when starting a new thread.",
+    )
     requires_confirmation: bool = Field(
         default=False,
         description="True if the agent is waiting for user confirmation.",

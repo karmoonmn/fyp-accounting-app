@@ -28,6 +28,15 @@ function formatMarkdown(text) {
 
 function MessageBubble({ message }) {
   const isUser = message.role === 'user'
+  let attachedFile = message.fileName || null
+  let displayText = message.content || ''
+  if (isUser && !attachedFile && displayText) {
+    const match = displayText.match(/^\[(?:Uploaded|Attached)(?: file)?:\s*([^\]]+)\]\n?([\s\S]*)$/)
+    if (match) {
+      attachedFile = match[1].trim()
+      displayText = (match[2] || '').trim()
+    }
+  }
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-3`}>
       <div
@@ -37,7 +46,19 @@ function MessageBubble({ message }) {
             : 'bg-[#F3F4F6] text-[#111827] rounded-bl-md'
         }`}
       >
-        <div dangerouslySetInnerHTML={{ __html: formatMarkdown(message.content) }} />
+        {isUser ? (
+          <>
+            {attachedFile && (
+              <div className={`flex items-center gap-2 rounded-xl bg-white/15 px-3 py-2 text-[12px] font-semibold text-white ring-1 ring-white/20 ${displayText ? 'mb-2' : ''}`}>
+                <HiOutlineDocumentArrowUp className="h-4 w-4 shrink-0" />
+                <span className="truncate">{attachedFile}</span>
+              </div>
+            )}
+            {displayText && <div className="whitespace-pre-wrap">{displayText}</div>}
+          </>
+        ) : (
+          <div dangerouslySetInnerHTML={{ __html: formatMarkdown(message.content) }} />
+        )}
       </div>
     </div>
   )
@@ -132,11 +153,17 @@ export default function ChatSidebar({ isOpen, onClose }) {
 
   async function sendMessage(e) {
     e?.preventDefault()
-    if ((!input.trim() && !selectedFile) || isLoading || !token) return
+    const trimmed = input.trim()
+    const fileToSend = selectedFile
+    if ((!trimmed && !fileToSend) || isLoading || !token) return
 
-    const userMsg = input.trim() || `[Uploaded file: ${selectedFile?.name}]`
-    setMessages(prev => [...prev, { role: 'user', content: userMsg }])
+    const userMsg = fileToSend
+      ? (trimmed ? `[Uploaded: ${fileToSend.name}]\n${trimmed}` : `[Uploaded: ${fileToSend.name}]`)
+      : trimmed
+    setMessages(prev => [...prev, { role: 'user', content: userMsg, fileName: fileToSend?.name || null }])
     setInput('')
+    setSelectedFile(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
     setIsLoading(true)
 
     try {
@@ -145,7 +172,7 @@ export default function ChatSidebar({ isOpen, onClose }) {
       formData.append('company_id', companyId.toString())
       formData.append('auth_token', token)
       if (threadId) formData.append('thread_id', threadId)
-      if (selectedFile) formData.append('file', selectedFile)
+      if (fileToSend) formData.append('file', fileToSend)
 
       const res = await fetch(`http://127.0.0.1:8080/api/agent/chat`, {
         method: 'POST',
@@ -164,7 +191,6 @@ export default function ChatSidebar({ isOpen, onClose }) {
       setMessages(prev => [...prev, { role: 'assistant', content: `Error: ${err.message}` }])
     } finally {
       setIsLoading(false)
-      setSelectedFile(null)
     }
   }
 
@@ -303,7 +329,6 @@ export default function ChatSidebar({ isOpen, onClose }) {
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about invoices, expenses, reports..."
             className="flex-1 h-10 rounded-xl border border-[#E5E7EB] bg-white px-4 text-[13px] text-[#111827] placeholder-[#9CA3AF] focus:border-[#0F766E] focus:outline-none"
-            disabled={isLoading}
           />
           <button
             type="submit"

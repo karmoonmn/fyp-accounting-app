@@ -43,6 +43,7 @@ public class CustomerController {
             m.put("name", c.getName());
             m.put("email", c.getEmail());
             m.put("phone", c.getPhoneNum());
+            m.put("phoneNum", c.getPhoneNum());
             m.put("addr", c.getAddr());
             return m;
         }).toList();

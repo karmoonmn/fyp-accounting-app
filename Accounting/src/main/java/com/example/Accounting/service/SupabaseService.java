@@ -21,7 +21,7 @@ import java.util.UUID;
 /**
  * Service layer for interacting with Supabase tables:
  * - chat_threads (id uuid, user_id bigint/int8, title text, created_at timestamptz, updated_at timestamptz)
- * - chat_messages (id uuid, thread_id uuid, role varchar, content varchar, created_at timestamptz, updated_at timestamptz)
+ * - chat_messages (id uuid, thread_id uuid, role varchar, content text, created_at timestamptz, updated_at timestamptz)
  * - chat_thread_memory (thread_id uuid, pending_intent text, pending_context jsonb, conversation_summary text, last_response text, updated_at timestamptz)
  */
 @Service
@@ -45,6 +45,8 @@ public class SupabaseService {
             // Remove last_message_at if it was previously added by Hibernate
             jdbcTemplate.execute("ALTER TABLE IF EXISTS chat_threads DROP COLUMN IF EXISTS last_message_at");
             jdbcTemplate.execute("ALTER TABLE IF EXISTS chat_thread_memory ALTER COLUMN thread_id TYPE uuid USING thread_id::uuid");
+            jdbcTemplate.execute("ALTER TABLE IF EXISTS chat_thread_memory ALTER COLUMN pending_context TYPE text USING pending_context::text");
+            jdbcTemplate.execute("ALTER TABLE IF EXISTS chat_messages ALTER COLUMN content TYPE text");
 
             jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS chat_threads (
@@ -60,7 +62,7 @@ public class SupabaseService {
                   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                   thread_id UUID REFERENCES chat_threads(id) ON DELETE CASCADE,
                   role VARCHAR,
-                  content VARCHAR,
+                  content TEXT,
                   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                   updated_at TIMESTAMPTZ
                 )
@@ -93,7 +95,8 @@ public class SupabaseService {
         if (thread.getUserId() == null && userId != null) {
             thread.setUserId(userId);
         }
-        if ((thread.getTitle() == null || thread.getTitle().isBlank()) && defaultTitle != null && !defaultTitle.isBlank()) {
+        if ((thread.getTitle() == null || thread.getTitle().isBlank() || "New Chat".equals(thread.getTitle()))
+                && defaultTitle != null && !defaultTitle.isBlank()) {
             thread.setTitle(defaultTitle);
         }
         thread.setUpdatedAt(now);

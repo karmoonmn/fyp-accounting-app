@@ -50,6 +50,36 @@ function formatDate(dateStr) {
   })
 }
 
+function parseUserMessage(rawText) {
+  if (!rawText) return { fileName: null, text: '' }
+  const match = rawText.match(/^\[(?:Uploaded|Attached)(?: file)?:\s*([^\]]+)\]\n?([\s\S]*)$/)
+  if (match) {
+    return { fileName: match[1].trim(), text: (match[2] || '').trim() }
+  }
+  return { fileName: null, text: rawText }
+}
+
+function inferActionStatusFromMessages(msgs, action) {
+  if (!action) return null
+  if (action.status === 'completed' || action.status === 'cancelled') return action
+  const assistantMsgs = (msgs || []).filter((m) => m.role === 'assistant' && (m.content || m.text))
+  if (assistantMsgs.length === 0) return action
+  const lastContent = (assistantMsgs[assistantMsgs.length - 1].content || assistantMsgs[assistantMsgs.length - 1].text || '').trim()
+  if (
+    lastContent.startsWith('✅') ||
+    /created successfully|deleted successfully|Action confirmed/i.test(lastContent)
+  ) {
+    return { ...action, status: 'completed' }
+  }
+  if (
+    lastContent.startsWith('❌ Action cancelled') ||
+    /^Action cancelled\.?$/i.test(lastContent)
+  ) {
+    return { ...action, status: 'cancelled' }
+  }
+  return action
+}
+
 /* ─── Confirmation Card ────────────────────────────────────────────────────── */
 
 function ConfirmationCard({ action, onConfirm, onCancel, onModify }) {
@@ -202,7 +232,9 @@ export default function ChatsPage() {
     const savedAction = sessionStorage.getItem(`pending_action_${tid}`)
     if (savedAction) {
       try {
-        setPendingAction(JSON.parse(savedAction))
+        const parsedSaved = inferActionStatusFromMessages(data, JSON.parse(savedAction))
+        setPendingAction(parsedSaved)
+        sessionStorage.setItem(`pending_action_${tid}`, JSON.stringify(parsedSaved))
         return
       } catch {
         // fall through to memory check
@@ -212,9 +244,10 @@ export default function ChatsPage() {
       const freshToken = (await getFreshToken()) || token
       const mem = await api(`/api/threads/${tid}/memory`, { token: freshToken })
       if (mem && mem.pendingContext) {
-        const parsed = typeof mem.pendingContext === 'string'
+        const rawParsed = typeof mem.pendingContext === 'string'
           ? JSON.parse(mem.pendingContext)
           : mem.pendingContext
+        const parsed = inferActionStatusFromMessages(data, rawParsed)
         setPendingAction(parsed)
         sessionStorage.setItem(`pending_action_${tid}`, JSON.stringify(parsed))
       } else {
@@ -338,19 +371,29 @@ export default function ChatsPage() {
   /* ── Send message ───────────────────────────────────────────────────────── */
 
   async function send(textOverride) {
-    if (isSendingRef.current) return
+    if (isSendingRef.current || isSending) return
     const trimmed = (textOverride ?? input).trim()
-    if (!trimmed && !selectedFile) return
-    if (isSending) return
+    const fileToSend = selectedFile
+    if (!trimmed && !fileToSend) return
 
     isSendingRef.current = true
+    setIsSending(true)
+    setInput('')
+    setSelectedFile(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+
     const freshToken = await getFreshToken()
     if (!freshToken) {
       isSendingRef.current = false
+      setIsSending(false)
+      setInput(trimmed)
+      setSelectedFile(fileToSend)
       return
     }
 
-    const userText = trimmed || `[Uploaded: ${selectedFile?.name}]`
+    const userText = fileToSend
+      ? (trimmed ? `[Uploaded: ${fileToSend.name}]\n${trimmed}` : `[Uploaded: ${fileToSend.name}]`)
+      : trimmed
     const isFirstMessage = messages.length === 0
     const nowIso = new Date().toISOString()
 
@@ -359,7 +402,8 @@ export default function ChatsPage() {
     let targetThreadId = activeThreadIdRef.current
     if (!targetThreadId) {
       targetThreadId = crypto.randomUUID()
-      const defaultTitle = userText.length > 48 ? `${userText.slice(0, 48)}…` : userText
+      const rawTitleSource = trimmed || fileToSend?.name || 'New Chat'
+      const defaultTitle = rawTitleSource.length > 48 ? `${rawTitleSource.slice(0, 48)}…` : rawTitleSource
 
       skipNextLoadRef.current = true
       selectThread(targetThreadId)
@@ -392,15 +436,22 @@ export default function ChatsPage() {
 
     // Optimistic insert user message into UI
     const tempUserId = `temp-u-${Date.now()}`
-    setMessages((prev) => [...prev, { id: tempUserId, role: 'user', content: userText, createdAt: nowIso }])
-    setInput('')
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: tempUserId,
+        role: 'user',
+        content: userText,
+        fileName: fileToSend?.name || null,
+        createdAt: nowIso,
+      },
+    ])
 
     if (pendingAction && (pendingAction.status === 'completed' || pendingAction.status === 'cancelled')) {
       setPendingAction(null)
       sessionStorage.removeItem(`pending_action_${targetThreadId}`)
     }
 
-    setIsSending(true)
     setIsComposing(false)
 
     try {
@@ -409,7 +460,7 @@ export default function ChatsPage() {
       formData.append('company_id', companyId.toString())
       formData.append('auth_token', freshToken)
       formData.append('thread_id', targetThreadId)
-      if (selectedFile) formData.append('file', selectedFile)
+      if (fileToSend) formData.append('file', fileToSend)
 
       const res = await fetch(`${API_BASE}/api/agent/chat`, {
         method: 'POST',
@@ -423,7 +474,19 @@ export default function ChatsPage() {
         sessionStorage.setItem(`pending_action_${resolvedThreadId}`, JSON.stringify(data.proposed_action))
       }
 
-      if (isFirstMessage) {
+      if (data.title) {
+        const cleanTitle = data.title.replace(/^["']|["']$/g, '').trim().slice(0, 60)
+        if (cleanTitle) {
+          setThreads((prev) =>
+            prev.map((t) => (t.id === resolvedThreadId ? { ...t, title: cleanTitle } : t))
+          )
+          api(`/api/threads/${resolvedThreadId}`, {
+            method: 'PATCH',
+            body: { title: cleanTitle },
+            token: freshToken,
+          }).catch(() => {})
+        }
+      } else if (isFirstMessage) {
         generateAndSaveTitle(resolvedThreadId, userText, freshToken)
       }
 
@@ -440,7 +503,6 @@ export default function ChatsPage() {
     } finally {
       setIsSending(false)
       isSendingRef.current = false
-      setSelectedFile(null)
     }
   }
 
@@ -448,12 +510,18 @@ export default function ChatsPage() {
 
   async function handleConfirm() {
     if (!activeThreadId) return
+    const targetTid = activeThreadId
     const freshToken = await getFreshToken()
     setIsSending(true)
-    setPendingAction(prev => ({ ...prev, status: 'completed' }))
+    setPendingAction((prev) => {
+      if (!prev) return prev
+      const updated = { ...prev, status: 'completed' }
+      sessionStorage.setItem(`pending_action_${targetTid}`, JSON.stringify(updated))
+      return updated
+    })
 
     try {
-      const res = await fetch(`${API_BASE}/api/agent/confirm/${activeThreadId}`, {
+      const res = await fetch(`${API_BASE}/api/agent/confirm/${targetTid}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${freshToken}` },
         body: JSON.stringify({ action: 'confirm' }),
@@ -461,13 +529,16 @@ export default function ChatsPage() {
       const data = await res.json()
       const text = data.response || 'Action confirmed.'
       const nowIso = new Date().toISOString()
-      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: text, createdAt: nowIso }])
-      sessionStorage.removeItem(`pending_action_${activeThreadId}`)
+      if (activeThreadIdRef.current === targetTid) {
+        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: text, createdAt: nowIso }])
+      }
       setThreads((prev) =>
-        prev.map((t) => (t.id === activeThreadId ? { ...t, updatedAt: nowIso, lastMessageAt: nowIso } : t))
+        prev.map((t) => (t.id === targetTid ? { ...t, updatedAt: nowIso, lastMessageAt: nowIso } : t))
       )
     } catch (err) {
-      setMessages((prev) => [...prev, { id: `e-${Date.now()}`, role: 'assistant', content: `Error: ${err.message}` }])
+      if (activeThreadIdRef.current === targetTid) {
+        setMessages((prev) => [...prev, { id: `e-${Date.now()}`, role: 'assistant', content: `Error: ${err.message}` }])
+      }
     } finally {
       setIsSending(false)
     }
@@ -475,24 +546,33 @@ export default function ChatsPage() {
 
   async function handleCancel() {
     if (!activeThreadId) return
+    const targetTid = activeThreadId
     const freshToken = await getFreshToken()
     setIsSending(true)
-    setPendingAction(prev => ({ ...prev, status: 'cancelled' }))
+    setPendingAction((prev) => {
+      if (!prev) return prev
+      const updated = { ...prev, status: 'cancelled' }
+      sessionStorage.setItem(`pending_action_${targetTid}`, JSON.stringify(updated))
+      return updated
+    })
 
     try {
-      const res = await fetch(`${API_BASE}/api/agent/cancel/${activeThreadId}`, {
+      const res = await fetch(`${API_BASE}/api/agent/cancel/${targetTid}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${freshToken}` },
       })
       const data = await res.json()
       const nowIso = new Date().toISOString()
-      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: data.response || 'Action cancelled.', createdAt: nowIso }])
-      sessionStorage.removeItem(`pending_action_${activeThreadId}`)
+      if (activeThreadIdRef.current === targetTid) {
+        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: data.response || 'Action cancelled.', createdAt: nowIso }])
+      }
       setThreads((prev) =>
-        prev.map((t) => (t.id === activeThreadId ? { ...t, updatedAt: nowIso, lastMessageAt: nowIso } : t))
+        prev.map((t) => (t.id === targetTid ? { ...t, updatedAt: nowIso, lastMessageAt: nowIso } : t))
       )
     } catch {
-      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: 'Action cancelled.' }])
+      if (activeThreadIdRef.current === targetTid) {
+        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: 'Action cancelled.' }])
+      }
     } finally {
       setIsSending(false)
     }
@@ -669,14 +749,26 @@ export default function ChatsPage() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {messages.map((m) =>
-                      m.role === 'user' ? (
-                        <div key={m.id} className="flex justify-end animate-[fadeSlideUp_0.25s_ease-out]">
-                          <div className="max-w-[72%] rounded-2xl rounded-br-lg bg-gradient-to-br from-[#0F766E] to-[#0d6d66] px-4 py-3 text-[14px] font-medium text-white shadow-md shadow-[#0F766E]/20">
-                            {m.content}
+                    {messages.map((m) => {
+                      if (m.role === 'user') {
+                        const parsed = parseUserMessage(m.content)
+                        const attachedFile = m.fileName || parsed.fileName
+                        const displayText = m.fileName ? parsed.text : parsed.text
+                        return (
+                          <div key={m.id} className="flex justify-end animate-[fadeSlideUp_0.25s_ease-out]">
+                            <div className="max-w-[72%] rounded-2xl rounded-br-lg bg-gradient-to-br from-[#0F766E] to-[#0d6d66] px-4 py-3 text-[14px] font-medium text-white shadow-md shadow-[#0F766E]/20">
+                              {attachedFile && (
+                                <div className={`flex items-center gap-2 rounded-xl bg-white/15 px-3 py-2 text-[12px] font-semibold text-white ring-1 ring-white/20 ${displayText ? 'mb-2' : ''}`}>
+                                  <HiOutlineDocumentArrowUp className="h-4 w-4 shrink-0" />
+                                  <span className="truncate">{attachedFile}</span>
+                                </div>
+                              )}
+                              {displayText && <div className="whitespace-pre-wrap">{displayText}</div>}
+                            </div>
                           </div>
-                        </div>
-                      ) : (
+                        )
+                      }
+                      return (
                         <div key={m.id} className="flex justify-start gap-3 animate-[fadeSlideUp_0.25s_ease-out]">
                           <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0F766E]/10 to-[#14B8A6]/10 ring-1 ring-[#0F766E]/20 shadow-sm">
                             <HiOutlineSparkles className="h-4 w-4 text-[#0F766E]" />
@@ -686,7 +778,7 @@ export default function ChatsPage() {
                           </div>
                         </div>
                       )
-                    )}
+                    })}
 
                     {/* Typing indicator */}
                     {isSending && (
@@ -746,12 +838,14 @@ export default function ChatsPage() {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault()
+                        if (!isSending) send()
+                      }
                     }}
                     placeholder="Message AI Assistant… (Enter to send, Shift+Enter for new line)"
                     rows={1}
                     className="min-h-[46px] max-h-[140px] flex-1 resize-none rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3 text-[14px] text-[#111827] placeholder-[#9CA3AF] focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0F766E]/10 transition-all shadow-inner"
-                    disabled={isSending}
                   />
                   <button
                     type="button"
