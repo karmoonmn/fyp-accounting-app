@@ -97,15 +97,19 @@ export default function PaymentList() {
     }
   }
 
-  const rows = payments.map((p) => ({
-    id: p.id.toString(),
-    date: p.txnDate || '—',
-    no: p.docNumber || '—',
-    depositTo: p.depositTo || 'Bank',
-    type: p.paymentType === 'INVOICE_RECEIPT' ? 'Receive Payment' : 'Payment',
-    docType: p.paymentType === 'INVOICE_RECEIPT' ? 'Invoice' : 'Bill',
-    amount: Number.parseFloat(p.totalAmount) || 0,
-  }))
+  const rows = payments.map((p) => {
+    const rawAmount = Number.parseFloat(p.totalAmount) || 0
+    const isInvoice = p.paymentType === 'INVOICE_RECEIPT'
+    return {
+      id: p.id.toString(),
+      date: p.txnDate || '—',
+      no: p.docNumber || '—',
+      depositTo: p.depositTo || 'Bank',
+      type: isInvoice ? 'Receive Payment' : 'Payment',
+      docType: isInvoice ? 'Invoice' : 'Bill',
+      amount: isInvoice ? Math.abs(rawAmount) : -Math.abs(rawAmount),
+    }
+  })
 
   const filteredAndSorted = useMemo(() => {
     let result = [...rows]

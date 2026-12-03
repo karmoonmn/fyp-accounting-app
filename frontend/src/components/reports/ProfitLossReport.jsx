@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { api } from '../../api'
 import { useAuth } from '../../context/AuthContext'
 import { FaPrint, FaDownload } from 'react-icons/fa'
-import { exportToCsv, printReport } from '../../utils/exportReport'
+import { exportToCsv } from '../../utils/exportReport'
+import { exportProfitLossPdf } from '../../utils/pdfReport'
 import {
   HiOutlineArrowTrendingUp,
   HiOutlineArrowTrendingDown,
@@ -79,13 +80,13 @@ export default function ProfitLossReport() {
   }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
       {/* Header */}
-      <div className="bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-emerald-100 px-7 py-6">
+      <div className="bg-slate-50/70 border-b border-slate-200 px-6 py-5">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-md shadow-emerald-200">
-              <HiOutlineBanknotes className="w-5.5 h-5.5 text-white" />
+            <div className="w-10 h-10 rounded-lg bg-emerald-600 flex items-center justify-center">
+              <HiOutlineBanknotes className="w-5 h-5 text-white" />
             </div>
             <div>
               <h2 className="text-[#111827] text-[18px] font-bold">Profit & Loss Statement</h2>
@@ -133,42 +134,31 @@ export default function ProfitLossReport() {
           <div className="space-y-6">
             {/* Summary Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-emerald-50 to-emerald-100/50 border border-emerald-200/60 p-5">
-                <div className="absolute top-0 right-0 w-20 h-20 bg-emerald-200/30 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="relative">
-                  <div className="flex items-center gap-2 text-emerald-700 mb-2">
-                    <HiOutlineArrowTrendingUp className="w-4 h-4" />
-                    <span className="text-xs font-bold uppercase tracking-wider">Total Revenue</span>
-                  </div>
-                  <div className="text-2xl font-black text-emerald-800">{formatMoney(data.totalRevenue)}</div>
+              <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-5">
+                <div className="flex items-center gap-2 text-emerald-700 mb-1.5">
+                  <HiOutlineArrowTrendingUp className="w-4 h-4" />
+                  <span className="text-xs font-bold uppercase tracking-wider">Total Revenue</span>
                 </div>
+                <div className="text-2xl font-bold text-emerald-800 tabular-nums">{formatMoney(data.totalRevenue)}</div>
               </div>
-              <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-rose-50 to-rose-100/50 border border-rose-200/60 p-5">
-                <div className="absolute top-0 right-0 w-20 h-20 bg-rose-200/30 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="relative">
-                  <div className="flex items-center gap-2 text-rose-700 mb-2">
-                    <HiOutlineArrowTrendingDown className="w-4 h-4" />
-                    <span className="text-xs font-bold uppercase tracking-wider">Total Expenses</span>
-                  </div>
-                  <div className="text-2xl font-black text-rose-800">{formatMoney(data.totalExpenses)}</div>
+              <div className="rounded-lg bg-rose-50/70 border border-rose-200 p-5">
+                <div className="flex items-center gap-2 text-rose-700 mb-1.5">
+                  <HiOutlineArrowTrendingDown className="w-4 h-4" />
+                  <span className="text-xs font-bold uppercase tracking-wider">Total Expenses</span>
                 </div>
+                <div className="text-2xl font-bold text-rose-800 tabular-nums">{formatMoney(data.totalExpenses)}</div>
               </div>
-              <div className={`relative overflow-hidden rounded-xl p-5 border ${
+              <div className={`rounded-lg p-5 border ${
                 data.netProfit >= 0 
-                  ? 'bg-gradient-to-br from-teal-50 to-cyan-100/50 border-teal-200/60'
-                  : 'bg-gradient-to-br from-orange-50 to-red-100/50 border-orange-200/60'
+                  ? 'bg-teal-50/70 border-teal-200'
+                  : 'bg-orange-50/70 border-orange-200'
               }`}>
-                <div className={`absolute top-0 right-0 w-20 h-20 rounded-full -translate-y-1/2 translate-x-1/2 ${
-                  data.netProfit >= 0 ? 'bg-teal-200/30' : 'bg-orange-200/30'
-                }`} />
-                <div className="relative">
-                  <div className={`flex items-center gap-2 mb-2 ${data.netProfit >= 0 ? 'text-teal-700' : 'text-orange-700'}`}>
-                    <HiOutlineBanknotes className="w-4 h-4" />
-                    <span className="text-xs font-bold uppercase tracking-wider">Net Profit</span>
-                  </div>
-                  <div className={`text-2xl font-black ${data.netProfit >= 0 ? 'text-teal-800' : 'text-orange-800'}`}>
-                    {formatMoney(data.netProfit)}
-                  </div>
+                <div className={`flex items-center gap-2 mb-1.5 ${data.netProfit >= 0 ? 'text-teal-700' : 'text-orange-700'}`}>
+                  <HiOutlineBanknotes className="w-4 h-4" />
+                  <span className="text-xs font-bold uppercase tracking-wider">Net Profit</span>
+                </div>
+                <div className={`text-2xl font-bold tabular-nums ${data.netProfit >= 0 ? 'text-teal-800' : 'text-orange-800'}`}>
+                  {formatMoney(data.netProfit)}
                 </div>
               </div>
             </div>
@@ -179,7 +169,7 @@ export default function ProfitLossReport() {
               <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
                 <span className="font-semibold text-slate-600 text-sm">Period: {data.period}</span>
                 <div className="flex gap-1.5 no-print">
-                  <button onClick={printReport} className="p-2 rounded-lg text-slate-400 hover:text-[#0F766E] hover:bg-emerald-50 transition-all duration-200" title="Print to PDF">
+                  <button onClick={() => exportProfitLossPdf(data, { startDate, endDate })} className="p-2 rounded-lg text-slate-400 hover:text-[#0F766E] hover:bg-emerald-50 transition-all duration-200" title="Export to PDF">
                     <FaPrint className="w-3.5 h-3.5" />
                   </button>
                   <button onClick={handleExportCsv} className="p-2 rounded-lg text-slate-400 hover:text-[#0F766E] hover:bg-emerald-50 transition-all duration-200" title="Export to Excel / CSV">
@@ -231,10 +221,10 @@ export default function ProfitLossReport() {
               </div>
 
               {/* Net Income */}
-              <div className={`flex justify-between items-center px-5 py-5 text-lg font-black ${
+              <div className={`flex justify-between items-center px-5 py-4 text-base font-bold ${
                 data.netProfit >= 0
-                  ? 'bg-gradient-to-r from-emerald-50 to-teal-50 text-emerald-900 border-t-2 border-emerald-300'
-                  : 'bg-gradient-to-r from-rose-50 to-orange-50 text-rose-900 border-t-2 border-rose-300'
+                  ? 'bg-emerald-50 text-emerald-900 border-t-2 border-emerald-400'
+                  : 'bg-rose-50 text-rose-900 border-t-2 border-rose-400'
               }`}>
                 <span className="flex items-center gap-2">
                   {data.netProfit >= 0 ? (

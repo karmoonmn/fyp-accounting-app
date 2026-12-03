@@ -53,7 +53,8 @@ public class ReportController {
 
     @GetMapping("/forecast")
     public ResponseEntity<ForecastResponse> getForecast(
-            @RequestParam(defaultValue = "6") int monthsAhead) {
-        return ResponseEntity.ok(reportService.getForecast(monthsAhead));
+            @RequestParam(defaultValue = "6") int monthsAhead,
+            @RequestParam(defaultValue = "monthly") String period) {
+        return ResponseEntity.ok(reportService.getForecast(monthsAhead, period));
     }
 }

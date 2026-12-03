@@ -19,6 +19,7 @@ class PredictRequest(BaseModel):
     forecastType: str
     category: Optional[str] = "Total"
     monthsAhead: int
+    period: Optional[str] = "monthly"
     historicalData: List[HistoricalDataPoint]
 
 class PredictionPoint(BaseModel):
@@ -32,11 +33,19 @@ class PredictResponse(BaseModel):
     metrics: dict
     predictions: List[PredictionPoint]
 
-def generate_features(df):
-    df['date'] = pd.to_datetime(df['month'])
+def generate_features(df, period: str = "monthly"):
+    df['date'] = pd.to_datetime(df['month'].astype(str), format='mixed')
+    df = df.sort_values('date').reset_index(drop=True)
     df['month_idx'] = np.arange(len(df))
-    df['month_of_year'] = df['date'].dt.month
-    df['quarter'] = df['date'].dt.quarter
+    if period == "weekly":
+        df['month_of_year'] = df['date'].dt.isocalendar().week.astype(int)
+        df['quarter'] = df['date'].dt.quarter
+    elif period == "yearly":
+        df['month_of_year'] = 1
+        df['quarter'] = 1
+    else:
+        df['month_of_year'] = df['date'].dt.month
+        df['quarter'] = df['date'].dt.quarter
     
     df['lag_1'] = df['amount'].shift(1).fillna(df['amount'].iloc[0])
     df['lag_2'] = df['amount'].shift(2).fillna(df['amount'].iloc[0])
@@ -44,14 +53,31 @@ def generate_features(df):
     
     return df
 
+def _step_date(last_date, step: int, period: str):
+    if period == "weekly":
+        return last_date + pd.DateOffset(weeks=step)
+    if period == "yearly":
+        return last_date + pd.DateOffset(years=step)
+    return last_date + pd.DateOffset(months=step)
+
+def _format_period_label(dt, period: str) -> str:
+    if period == "weekly":
+        return dt.strftime("%Y-%m-%d")
+    if period == "yearly":
+        return dt.strftime("%Y")
+    return dt.strftime("%b %Y")
+
 @app.post("/predict", response_model=PredictResponse)
 def predict(request: PredictRequest):
-    if len(request.historicalData) < 3:
-        raise HTTPException(status_code=400, detail="Insufficient historical data (minimum 3 months required).")
+    period = (request.period or "monthly").lower()
+    if period not in ("weekly", "monthly", "yearly"):
+        period = "monthly"
+
+    if len(request.historicalData) == 0:
+        raise HTTPException(status_code=400, detail="Insufficient historical data.")
 
     df = pd.DataFrame([d.model_dump() for d in request.historicalData])
-    df = df.sort_values("month").reset_index(drop=True)
-    df = generate_features(df)
+    df = generate_features(df, period)
 
     n_samples = len(df)
     y = df['amount']
@@ -125,10 +151,17 @@ def predict(request: PredictRequest):
     curr_res_2 = residuals.iloc[-2] if rf_model and len(residuals) >= 2 else 0.0
 
     for i in range(1, request.monthsAhead + 1):
-        next_date = last_date + pd.DateOffset(months=i)
+        next_date = _step_date(last_date, i, period)
         future_idx = last_idx + i
-        future_month = next_date.month
-        future_quarter = next_date.quarter
+        if period == "weekly":
+            future_month = int(next_date.isocalendar().week)
+            future_quarter = next_date.quarter
+        elif period == "yearly":
+            future_month = 1
+            future_quarter = 1
+        else:
+            future_month = next_date.month
+            future_quarter = next_date.quarter
 
         if rf_model is not None:
             future_trend = trend_model.predict(pd.DataFrame([{'month_idx': future_idx}]))[0]
@@ -161,7 +194,7 @@ def predict(request: PredictRequest):
         upper_bound = round(pred_amount + margin, 2)
 
         predictions.append(PredictionPoint(
-            month=next_date.strftime("%Y-%m"),
+            month=_format_period_label(next_date, period),
             predictedAmount=round(pred_amount, 2),
             lowerBound=lower_bound,
             upperBound=upper_bound

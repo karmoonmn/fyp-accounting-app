@@ -6,6 +6,7 @@ import FormSkeleton from '../components/FormSkeleton'
 import QuickCreateCustomerModal from '../components/QuickCreateCustomerModal'
 import { api } from '../api'
 import { useAuth } from '../context/AuthContext'
+import { markPendingActionsCompleted } from '../utils/pendingActions'
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10)
@@ -214,25 +215,7 @@ export default function CreateInvoice() {
         body,
       })
       
-      // Mark any AI pending action as completed so it disables in the chat UI
-      try {
-        for (let i = 0; i < sessionStorage.length; i++) {
-          const key = sessionStorage.key(i)
-          if (key && (key.startsWith('pending_action_') || key.startsWith('floating_pending_action_'))) {
-            const val = sessionStorage.getItem(key)
-            if (val) {
-              const action = JSON.parse(val)
-              if (action && !action.status) {
-                action.status = 'completed'
-                sessionStorage.setItem(key, JSON.stringify(action))
-              }
-            }
-          }
-        }
-      } catch (e) {
-        console.error('Failed to update pending action status', e)
-      }
-      
+      markPendingActionsCompleted()
       navigate('/invoices', { replace: false, state: { createdInvoiceId: created.id } })
     } catch (err) {
       setError(err instanceof Error ? err.message : `Could not ${isEdit ? 'update' : 'create'} invoice`)
@@ -248,6 +231,8 @@ export default function CreateInvoice() {
   async function handleSaveAndReceivePayment() {
     setError('')
     if (!me || meError) { setError('Sign in and complete registration before creating invoices.'); return }
+    const form = document.getElementById('create-invoice-form')
+    if (form && !form.reportValidity()) return
     setBusy(true)
     try {
       const validLines = lines.filter(row => {
@@ -294,6 +279,7 @@ export default function CreateInvoice() {
           payments: [{ invoiceId: saved.id, amount: Number.parseFloat(saved.totalAmt) || 0 }],
         },
       })
+      markPendingActionsCompleted()
       navigate('/invoices')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save invoice')

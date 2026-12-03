@@ -9,9 +9,11 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.apache.commons.math3.stat.regression.SimpleRegression;
@@ -325,24 +327,52 @@ public class ReportServiceImpl implements ReportService {
 
     @Override
     public ForecastResponse getForecast(int monthsAhead) {
+        return getForecast(monthsAhead, "monthly");
+    }
+
+    @Override
+    public ForecastResponse getForecast(int periodsAhead, String period) {
         Long companyId = SecurityUtils.requireCompanyId();
         LocalDate today = LocalDate.now();
-        LocalDate historyStart = today.minusMonths(24).withDayOfMonth(1);
-        int mlMonths = monthsAhead > 0 ? monthsAhead : 3;
+        String normPeriod = period != null ? period.trim().toLowerCase() : "monthly";
+        if (!normPeriod.equals("weekly") && !normPeriod.equals("monthly") && !normPeriod.equals("yearly")) {
+            normPeriod = "monthly";
+        }
+        int mlSteps = periodsAhead > 0 ? periodsAhead : 3;
 
-        List<Object[]> balancesData = journalEntryLineRepo.getDailyAccountBalancesForPeriod(companyId, historyStart, today);
-
+        LocalDate historyStart;
         Map<String, BigDecimal> historicalRevenue = new LinkedHashMap<>();
         Map<String, BigDecimal> historicalExpense = new LinkedHashMap<>();
-        
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("MMM yyyy");
+        Map<String, Map<String, BigDecimal>> revByCategory = new LinkedHashMap<>();
+        Map<String, Map<String, BigDecimal>> expByCategory = new LinkedHashMap<>();
+        DateTimeFormatter weekFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+        DateTimeFormatter monthFormatter = DateTimeFormatter.ofPattern("MMM yyyy");
 
-        for (int i = 24; i >= 0; i--) {
-            LocalDate m = today.minusMonths(i);
-            String monthKey = m.format(formatter);
-            historicalRevenue.put(monthKey, BigDecimal.ZERO);
-            historicalExpense.put(monthKey, BigDecimal.ZERO);
+        if (normPeriod.equals("weekly")) {
+            LocalDate currentWeekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            historyStart = currentWeekStart.minusWeeks(24);
+            for (int i = 24; i >= 0; i--) {
+                String key = currentWeekStart.minusWeeks(i).format(weekFormatter);
+                historicalRevenue.put(key, BigDecimal.ZERO);
+                historicalExpense.put(key, BigDecimal.ZERO);
+            }
+        } else if (normPeriod.equals("yearly")) {
+            historyStart = today.minusYears(5).withDayOfYear(1);
+            for (int i = 5; i >= 0; i--) {
+                String key = String.valueOf(today.getYear() - i);
+                historicalRevenue.put(key, BigDecimal.ZERO);
+                historicalExpense.put(key, BigDecimal.ZERO);
+            }
+        } else {
+            historyStart = today.minusMonths(24).withDayOfMonth(1);
+            for (int i = 24; i >= 0; i--) {
+                String key = today.minusMonths(i).format(monthFormatter);
+                historicalRevenue.put(key, BigDecimal.ZERO);
+                historicalExpense.put(key, BigDecimal.ZERO);
+            }
         }
+
+        List<Object[]> balancesData = journalEntryLineRepo.getDailyAccountBalancesForPeriod(companyId, historyStart, today);
 
         for (Object[] row : balancesData) {
             LocalDate txnDate = (LocalDate) row[0];
@@ -350,15 +380,32 @@ public class ReportServiceImpl implements ReportService {
             BigDecimal debit = (BigDecimal) row[2];
             BigDecimal credit = (BigDecimal) row[3];
 
-            String monthKey = txnDate.format(formatter);
-            if (!historicalRevenue.containsKey(monthKey)) continue;
+            String key;
+            if (normPeriod.equals("weekly")) {
+                key = txnDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).format(weekFormatter);
+            } else if (normPeriod.equals("yearly")) {
+                key = String.valueOf(txnDate.getYear());
+            } else {
+                key = txnDate.format(monthFormatter);
+            }
+            if (!historicalRevenue.containsKey(key)) continue;
 
             if (account.getAccountType() == AccountType.REVENUE) {
                 BigDecimal amount = credit.subtract(debit);
-                historicalRevenue.put(monthKey, historicalRevenue.get(monthKey).add(amount));
+                historicalRevenue.put(key, historicalRevenue.get(key).add(amount));
+                revByCategory.computeIfAbsent(account.getAccountName(), k -> {
+                    Map<String, BigDecimal> m = new LinkedHashMap<>();
+                    historicalRevenue.keySet().forEach(p -> m.put(p, BigDecimal.ZERO));
+                    return m;
+                }).merge(key, amount, BigDecimal::add);
             } else if (account.getAccountType() == AccountType.EXPENSE) {
                 BigDecimal amount = debit.subtract(credit);
-                historicalExpense.put(monthKey, historicalExpense.get(monthKey).add(amount));
+                historicalExpense.put(key, historicalExpense.get(key).add(amount));
+                expByCategory.computeIfAbsent(account.getAccountName(), k -> {
+                    Map<String, BigDecimal> m = new LinkedHashMap<>();
+                    historicalExpense.keySet().forEach(p -> m.put(p, BigDecimal.ZERO));
+                    return m;
+                }).merge(key, amount, BigDecimal::add);
             }
         }
 
@@ -395,7 +442,8 @@ public class ReportServiceImpl implements ReportService {
         ForecastMlClient.MlPredictRequest revReq = new ForecastMlClient.MlPredictRequest();
         revReq.setCompanyId(String.valueOf(companyId));
         revReq.setForecastType("revenue");
-        revReq.setMonthsAhead(mlMonths);
+        revReq.setMonthsAhead(mlSteps);
+        revReq.setPeriod(normPeriod);
         revReq.setHistoricalData(revHistory);
         
         ForecastMlClient.MlPredictResponse revRes = forecastMlClient.predict(revReq);
@@ -404,13 +452,14 @@ public class ReportServiceImpl implements ReportService {
         ForecastMlClient.MlPredictRequest expReq = new ForecastMlClient.MlPredictRequest();
         expReq.setCompanyId(String.valueOf(companyId));
         expReq.setForecastType("expense");
-        expReq.setMonthsAhead(mlMonths);
+        expReq.setMonthsAhead(mlSteps);
+        expReq.setPeriod(normPeriod);
         expReq.setHistoricalData(expHistory);
         
         ForecastMlClient.MlPredictResponse expRes = forecastMlClient.predict(expReq);
 
         if (revRes != null && revRes.getPredictions() != null && expRes != null && expRes.getPredictions() != null) {
-            for (int i = 0; i < mlMonths; i++) {
+            for (int i = 0; i < mlSteps; i++) {
                 if (i < revRes.getPredictions().size() && i < expRes.getPredictions().size()) {
                     Map<String, Object> fMap = new HashMap<>();
                     fMap.put("month", revRes.getPredictions().get(i).getMonth());
@@ -425,26 +474,8 @@ public class ReportServiceImpl implements ReportService {
             }
         }
 
-        ProfitLossResponse pl = getProfitAndLoss(historyStart, today);
-        List<Map<String, Object>> projectedIncomeByCategory = new ArrayList<>();
-        if (pl.getRevenueAccounts() != null) {
-            for (AccountBalanceDto acc : pl.getRevenueAccounts()) {
-                Map<String, Object> map = new HashMap<>();
-                map.put("name", acc.getAccountName());
-                map.put("value", acc.getBalance());
-                projectedIncomeByCategory.add(map);
-            }
-        }
-        
-        List<Map<String, Object>> projectedExpenseByCategory = new ArrayList<>();
-        if (pl.getExpenseAccounts() != null) {
-            for (AccountBalanceDto acc : pl.getExpenseAccounts()) {
-                Map<String, Object> map = new HashMap<>();
-                map.put("name", acc.getAccountName());
-                map.put("value", acc.getBalance());
-                projectedExpenseByCategory.add(map);
-            }
-        }
+        List<Map<String, Object>> projectedIncomeByCategory = predictCategories(revByCategory, companyId, "revenue", mlSteps, normPeriod);
+        List<Map<String, Object>> projectedExpenseByCategory = predictCategories(expByCategory, companyId, "expense", mlSteps, normPeriod);
 
         return ForecastResponse.builder()
                 .historicalData(historicalDataList)
@@ -452,5 +483,47 @@ public class ReportServiceImpl implements ReportService {
                 .projectedIncomeByCategory(projectedIncomeByCategory)
                 .projectedExpenseByCategory(projectedExpenseByCategory)
                 .build();
+    }
+
+    private List<Map<String, Object>> predictCategories(
+            Map<String, Map<String, BigDecimal>> byCategory,
+            Long companyId,
+            String forecastType,
+            int mlSteps,
+            String normPeriod) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, Map<String, BigDecimal>> entry : byCategory.entrySet()) {
+            List<Map<String, Object>> catHistory = new ArrayList<>();
+            BigDecimal fallbackTotal = BigDecimal.ZERO;
+            for (Map.Entry<String, BigDecimal> point : entry.getValue().entrySet()) {
+                Map<String, Object> pt = new HashMap<>();
+                pt.put("month", point.getKey());
+                pt.put("amount", point.getValue().doubleValue());
+                catHistory.add(pt);
+                fallbackTotal = fallbackTotal.add(point.getValue());
+            }
+
+            ForecastMlClient.MlPredictRequest req = new ForecastMlClient.MlPredictRequest();
+            req.setCompanyId(String.valueOf(companyId));
+            req.setForecastType(forecastType);
+            req.setCategory(entry.getKey());
+            req.setMonthsAhead(mlSteps);
+            req.setPeriod(normPeriod);
+            req.setHistoricalData(catHistory);
+
+            ForecastMlClient.MlPredictResponse res = forecastMlClient.predict(req);
+            BigDecimal projectedValue = fallbackTotal;
+            if (res != null && res.getPredictions() != null && !res.getPredictions().isEmpty()) {
+                projectedValue = res.getPredictions().stream()
+                        .map(p -> p.getPredictedAmount() != null ? p.getPredictedAmount() : BigDecimal.ZERO)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+            }
+
+            Map<String, Object> item = new HashMap<>();
+            item.put("name", entry.getKey());
+            item.put("value", projectedValue);
+            result.add(item);
+        }
+        return result;
     }
 }

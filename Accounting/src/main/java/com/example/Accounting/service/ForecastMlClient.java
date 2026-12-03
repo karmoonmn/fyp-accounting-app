@@ -42,6 +42,7 @@ public class ForecastMlClient {
         private String forecastType;
         private String category;
         private int monthsAhead;
+        private String period = "monthly";
         private List<Map<String, Object>> historicalData;
     }
 

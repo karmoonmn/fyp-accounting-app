@@ -9,7 +9,7 @@ import {
   HiOutlineSparkles,
   HiOutlineChatBubbleLeftRight,
 } from 'react-icons/hi2'
-import { api } from '../api'
+import { API_BASE } from '../api'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
 
@@ -149,13 +149,13 @@ export default function ChatSidebar({ isOpen, onClose }) {
 
   if (!isOpen) return null
 
-  const companyId = me?.company?.id || 1
+  const companyId = me?.companyId
 
   async function sendMessage(e) {
     e?.preventDefault()
     const trimmed = input.trim()
     const fileToSend = selectedFile
-    if ((!trimmed && !fileToSend) || isLoading || !token) return
+    if ((!trimmed && !fileToSend) || isLoading || !token || !companyId) return
 
     const userMsg = fileToSend
       ? (trimmed ? `[Uploaded: ${fileToSend.name}]\n${trimmed}` : `[Uploaded: ${fileToSend.name}]`)
@@ -174,7 +174,7 @@ export default function ChatSidebar({ isOpen, onClose }) {
       if (threadId) formData.append('thread_id', threadId)
       if (fileToSend) formData.append('file', fileToSend)
 
-      const res = await fetch(`http://127.0.0.1:8080/api/agent/chat`, {
+      const res = await fetch(`${API_BASE}/api/agent/chat`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'X-Company-Id': String(companyId) },
         body: formData,
@@ -199,7 +199,7 @@ export default function ChatSidebar({ isOpen, onClose }) {
     setIsLoading(true)
     setPendingAction(null)
     try {
-      const res = await fetch(`http://127.0.0.1:8080/api/agent/confirm/${threadId}`, {
+      const res = await fetch(`${API_BASE}/api/agent/confirm/${threadId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -221,7 +221,7 @@ export default function ChatSidebar({ isOpen, onClose }) {
     setIsLoading(true)
     setPendingAction(null)
     try {
-      const res = await fetch(`http://127.0.0.1:8080/api/agent/cancel/${threadId}`, {
+      const res = await fetch(`${API_BASE}/api/agent/cancel/${threadId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -9,6 +9,7 @@ import {
   HiOutlinePencilSquare,
   HiOutlineChatBubbleLeftRight,
   HiOutlineArrowPath,
+  HiOutlineArrowsPointingOut,
 } from 'react-icons/hi2'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
@@ -135,12 +136,14 @@ export default function FloatingAiChat() {
   const fileInputRef = useRef(null)
   const inputRef = useRef(null)
   const isSendingRef = useRef(false)
+  const threadIdRef = useRef(null)
 
   // Reset to a fresh thread if company changes and scrub any legacy localStorage keys
   useEffect(() => {
     localStorage.removeItem(`floating_conv_id_${companyId}`)
     localStorage.removeItem(`floating_thread_id_${companyId}`)
     sessionStorage.removeItem(`floating_pending_action_${companyId}`)
+    threadIdRef.current = null
     setThreadId(null)
     setPendingAction(null)
     setMessages([WELCOME_MESSAGE])
@@ -191,12 +194,33 @@ export default function FloatingAiChat() {
       setPendingAction(null)
     }
 
+    let activeThreadId = threadIdRef.current || threadId
     try {
+      if (!activeThreadId) {
+        const threadRes = await fetch(`${API_BASE}/api/threads`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${freshToken}` },
+          body: JSON.stringify({ title: 'New Chat' }),
+        })
+        if (threadRes.ok) {
+          const created = await threadRes.json()
+          if (created?.id) {
+            activeThreadId = created.id
+            threadIdRef.current = activeThreadId
+            setThreadId(activeThreadId)
+          }
+        }
+      }
+
+      if (activeThreadId) {
+        sessionStorage.setItem(`pending_in_flight_${activeThreadId}`, userText)
+      }
+
       const formData = new FormData()
       formData.append('message', userText)
       formData.append('company_id', companyId.toString())
       formData.append('auth_token', freshToken)
-      if (threadId) formData.append('thread_id', threadId)
+      if (activeThreadId) formData.append('thread_id', activeThreadId)
       if (fileToSend) formData.append('file', fileToSend)
 
       const res = await fetch(`${API_BASE}/api/agent/chat`, {
@@ -206,13 +230,15 @@ export default function FloatingAiChat() {
       })
       const data = await res.json()
 
-      if (data.thread_id && data.thread_id !== threadId) {
+      if (data.thread_id && data.thread_id !== activeThreadId) {
+        activeThreadId = data.thread_id
+        threadIdRef.current = data.thread_id
         setThreadId(data.thread_id)
       }
       setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', text: data.response || 'I processed your request.' }])
       if (data.requires_confirmation && data.proposed_action) {
         setPendingAction(data.proposed_action)
-        const resolvedTid = data.thread_id || threadId
+        const resolvedTid = data.thread_id || activeThreadId
         if (resolvedTid) {
           sessionStorage.setItem(`pending_action_${resolvedTid}`, JSON.stringify(data.proposed_action))
         }
@@ -220,6 +246,9 @@ export default function FloatingAiChat() {
     } catch (err) {
       setMessages((prev) => [...prev, { id: `e-${Date.now()}`, role: 'assistant', text: `Sorry, an error occurred: ${err.message}` }])
     } finally {
+      if (activeThreadId) {
+        sessionStorage.removeItem(`pending_in_flight_${activeThreadId}`)
+      }
       setIsLoading(false)
       isSendingRef.current = false
     }
@@ -296,6 +325,7 @@ export default function FloatingAiChat() {
 
   function handleNewChat() {
     setMessages([WELCOME_MESSAGE])
+    threadIdRef.current = null
     setThreadId(null)
     setPendingAction(null)
     setInput('')
@@ -347,19 +377,19 @@ export default function FloatingAiChat() {
               </div>
             </div>
             <div className="flex items-center gap-1">
-              {threadId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false)
-                    navigate(`/chats?thread=${threadId}`)
-                  }}
-                  className="rounded-lg p-2 text-white/70 hover:bg-white/20 hover:text-white transition-all active:scale-95"
-                  title="Open in full page"
-                >
-                  <HiOutlineChatBubbleLeftRight className="h-5 w-5" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const targetThreadId = threadIdRef.current || threadId
+                  setOpen(false)
+                  navigate(targetThreadId ? `/chats?thread=${targetThreadId}` : '/chats')
+                }}
+                className="rounded-lg p-2 text-white/70 hover:bg-white/20 hover:text-white transition-all active:scale-95"
+                title="Maximise in Chats"
+                aria-label="Maximise chat"
+              >
+                <HiOutlineArrowsPointingOut className="h-5 w-5" />
+              </button>
               <button
                 type="button"
                 onClick={handleNewChat}

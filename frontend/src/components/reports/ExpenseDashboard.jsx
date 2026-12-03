@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { api } from '../../api'
 import { useAuth } from '../../context/AuthContext'
 import { FaPrint, FaDownload } from 'react-icons/fa'
-import { exportToCsv, printReport } from '../../utils/exportReport'
+import { exportToCsv } from '../../utils/exportReport'
+import { exportExpenseAnalysisPdf } from '../../utils/pdfReport'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from 'recharts'
 import {
   HiOutlinePresentationChartLine,
@@ -114,13 +115,13 @@ export default function ExpenseDashboard() {
   }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
       {/* Header */}
-      <div className="bg-gradient-to-r from-violet-50 to-purple-50 border-b border-violet-100 px-7 py-6">
+      <div className="bg-slate-50/70 border-b border-slate-200 px-6 py-5">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-md shadow-violet-200">
-              <HiOutlinePresentationChartLine className="w-5.5 h-5.5 text-white" />
+            <div className="w-10 h-10 rounded-lg bg-violet-600 flex items-center justify-center">
+              <HiOutlinePresentationChartLine className="w-5 h-5 text-white" />
             </div>
             <div>
               <h2 className="text-[#111827] text-[18px] font-bold">Expense Analysis</h2>
@@ -143,9 +144,9 @@ export default function ExpenseDashboard() {
             </div>
             <div className="flex items-center gap-2 no-print">
               <button
-                onClick={printReport}
+                onClick={() => exportExpenseAnalysisPdf(data, { year })}
                 className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:border-slate-300 shadow-sm transition-all duration-200"
-                title="Print to PDF"
+                title="Export to PDF"
               >
                 <FaPrint className="w-3.5 h-3.5" />
               </button>
@@ -179,12 +180,9 @@ export default function ExpenseDashboard() {
             {/* Summary & Pie */}
             <div className="lg:col-span-1 border border-slate-200 rounded-xl overflow-hidden">
               {/* Total Expenses Card */}
-              <div className="relative overflow-hidden bg-gradient-to-br from-rose-50 to-pink-50 p-5 border-b border-slate-200">
-                <div className="absolute top-0 right-0 w-24 h-24 bg-rose-200/20 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="relative">
-                  <h3 className="text-xs font-bold text-rose-600 uppercase tracking-wider mb-1.5">Total Expenses</h3>
-                  <div className="text-3xl font-black text-rose-700 tabular-nums">{formatMoney(data.totalExpenses)}</div>
-                </div>
+              <div className="bg-rose-50/70 p-5 border-b border-slate-200">
+                <h3 className="text-xs font-bold text-rose-600 uppercase tracking-wider mb-1.5">Total Expenses</h3>
+                <div className="text-3xl font-bold text-rose-700 tabular-nums">{formatMoney(data.totalExpenses)}</div>
               </div>
 
               {/* Donut Chart */}

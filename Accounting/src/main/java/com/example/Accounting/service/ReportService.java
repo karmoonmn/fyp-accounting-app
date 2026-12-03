@@ -11,4 +11,5 @@ public interface ReportService {
     AgingReportResponse getApAgingReport();
     ExpenseAnalysisResponse getExpenseAnalysis(int year);
     ForecastResponse getForecast(int monthsAhead);
+    ForecastResponse getForecast(int periodsAhead, String period);
 }

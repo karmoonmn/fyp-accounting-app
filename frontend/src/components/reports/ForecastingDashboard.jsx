@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { api } from '../../api'
 import { useAuth } from '../../context/AuthContext'
 import { FaPrint, FaDownload } from 'react-icons/fa'
-import { exportToCsv, printReport } from '../../utils/exportReport'
+import { exportToCsv } from '../../utils/exportReport'
+import { exportForecastPdf } from '../../utils/pdfReport'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from 'recharts'
 import {
   HiOutlineArrowTrendingUp,
@@ -103,16 +104,125 @@ const FALLBACK_FORECAST_DATA = {
   ]
 }
 
+const PERIOD_CONFIG = {
+  weekly: {
+    label: 'Weekly',
+    unitSuffix: '/wk',
+    unitNoun: 'Weeks',
+    unitCsv: 'WEEK',
+    defaultHorizon: 8,
+    horizons: [
+      { label: '4W', value: 4 },
+      { label: '8W', value: 8 },
+      { label: '12W', value: 12 },
+    ],
+  },
+  monthly: {
+    label: 'Monthly',
+    unitSuffix: '/mo',
+    unitNoun: 'Months',
+    unitCsv: 'MONTH',
+    defaultHorizon: 6,
+    horizons: [
+      { label: '3M', value: 3 },
+      { label: '6M', value: 6 },
+      { label: '12M', value: 12 },
+    ],
+  },
+  yearly: {
+    label: 'Yearly',
+    unitSuffix: '/yr',
+    unitNoun: 'Years',
+    unitCsv: 'YEAR',
+    defaultHorizon: 3,
+    horizons: [
+      { label: '1Y', value: 1 },
+      { label: '3Y', value: 3 },
+      { label: '5Y', value: 5 },
+    ],
+  },
+}
+
+function buildFallbackForPeriod(period, horizon) {
+  if (period === 'monthly') return FALLBACK_FORECAST_DATA
+  if (period === 'yearly') {
+    const sumByYear = (arr) => {
+      const map = new Map()
+      arr.forEach((d) => {
+        const yr = d.month.slice(-4)
+        const cur = map.get(yr) || { month: yr, revenue: 0, expenses: 0, lowerRevenueBound: 0, upperRevenueBound: 0 }
+        cur.revenue += d.revenue || 0
+        cur.expenses += d.expenses || 0
+        cur.lowerRevenueBound += d.lowerRevenueBound ?? (d.revenue || 0) * 0.9
+        cur.upperRevenueBound += d.upperRevenueBound ?? (d.revenue || 0) * 1.1
+        map.set(yr, cur)
+      })
+      return Array.from(map.values())
+    }
+    const hist = sumByYear(FALLBACK_FORECAST_DATA.historicalData)
+    const baseFc = sumByYear(FALLBACK_FORECAST_DATA.forecastData)[0]
+    const lastYr = Number(hist[hist.length - 1]?.month || 2025)
+    const fcast = Array.from({ length: horizon }, (_, idx) => {
+      const growth = Math.pow(1.12, idx)
+      const rev = Math.round(baseFc.revenue * growth)
+      const exp = Math.round(baseFc.expenses * Math.pow(1.07, idx))
+      return {
+        month: String(lastYr + idx + 1),
+        revenue: rev,
+        expenses: exp,
+        lowerRevenueBound: Math.round(rev * 0.88),
+        upperRevenueBound: Math.round(rev * 1.12),
+      }
+    })
+    return { ...FALLBACK_FORECAST_DATA, historicalData: hist, forecastData: fcast }
+  }
+  // weekly: derive 24 weekly points from monthly fallback
+  const hist = []
+  const last6 = FALLBACK_FORECAST_DATA.historicalData.slice(-6)
+  last6.forEach((m, mIdx) => {
+    for (let w = 0; w < 4; w++) {
+      const factor = 0.22 + (w * 0.02)
+      hist.push({
+        month: `W${mIdx * 4 + w + 1}`,
+        revenue: Math.round(m.revenue * factor),
+        expenses: Math.round(m.expenses * factor),
+      })
+    }
+  })
+  const fcast = FALLBACK_FORECAST_DATA.forecastData.slice(0, Math.ceil(horizon / 4)).flatMap((m, mIdx) =>
+    Array.from({ length: 4 }, (_, w) => {
+      const factor = 0.23 + (w * 0.015)
+      const rev = Math.round(m.revenue * factor)
+      return {
+        month: `FW${mIdx * 4 + w + 1}`,
+        revenue: rev,
+        expenses: Math.round(m.expenses * factor),
+        lowerRevenueBound: Math.round(rev * 0.9),
+        upperRevenueBound: Math.round(rev * 1.1),
+      }
+    })
+  ).slice(0, horizon)
+  return { ...FALLBACK_FORECAST_DATA, historicalData: hist, forecastData: fcast }
+}
+
 export default function ForecastingDashboard() {
   const { idToken: token } = useAuth()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [period, setPeriod] = useState('monthly')
   const [horizon, setHorizon] = useState(6)
 
-  const processCombined = (res, monthsCount = 6) => {
+  const activeConfig = PERIOD_CONFIG[period] || PERIOD_CONFIG.monthly
+
+  const handlePeriodChange = (nextPeriod) => {
+    setPeriod(nextPeriod)
+    setHorizon(PERIOD_CONFIG[nextPeriod].defaultHorizon)
+  }
+
+  const processCombined = (res, stepsCount = 6) => {
     const rawHist = res.historicalData || []
-    const rawForecast = (res.forecastData || []).slice(0, monthsCount)
+    const rawForecast = (res.forecastData || []).slice(0, stepsCount)
 
     const hist = rawHist.map((d, i) => {
       const isLast = i === rawHist.length - 1
@@ -138,20 +248,21 @@ export default function ForecastingDashboard() {
     return [...hist, ...fcast]
   }
 
-  const loadData = async (targetMonths = horizon) => {
+  const loadData = async (targetSteps = horizon, targetPeriod = period) => {
     try {
       setLoading(true)
-      const res = await api(`/api/reports/forecast?monthsAhead=${targetMonths}`, { token })
+      const res = await api(`/api/reports/forecast?monthsAhead=${targetSteps}&period=${targetPeriod}`, { token })
       if (!res || !res.historicalData || res.historicalData.length === 0) {
         throw new Error('No historical data returned from backend')
       }
-      const combined = processCombined(res, targetMonths)
+      const combined = processCombined(res, targetSteps)
       setData({ raw: res, chartData: combined, isEvaluationFallback: false })
       setError(null)
     } catch (err) {
-      console.warn('Backend /api/reports/forecast offline or unreachable, using 24-month evaluation dataset:', err)
-      const combined = processCombined(FALLBACK_FORECAST_DATA, targetMonths)
-      setData({ raw: FALLBACK_FORECAST_DATA, chartData: combined, isEvaluationFallback: true })
+      console.warn('Backend /api/reports/forecast offline or unreachable, using evaluation dataset:', err)
+      const fallback = buildFallbackForPeriod(targetPeriod, targetSteps)
+      const combined = processCombined(fallback, targetSteps)
+      setData({ raw: fallback, chartData: combined, isEvaluationFallback: true })
       setError(null)
     } finally {
       setLoading(false)
@@ -159,8 +270,8 @@ export default function ForecastingDashboard() {
   }
 
   useEffect(() => {
-    loadData(horizon)
-  }, [token, horizon])
+    loadData(horizon, period)
+  }, [token, horizon, period])
 
   const avgRevenue = data?.raw.historicalData.reduce((acc, curr) => acc + curr.revenue, 0) / Math.max(1, data?.raw.historicalData.length || 1) || 0
   const avgExpenses = data?.raw.historicalData.reduce((acc, curr) => acc + curr.expenses, 0) / Math.max(1, data?.raw.historicalData.length || 1) || 0
@@ -190,7 +301,7 @@ export default function ForecastingDashboard() {
     })
 
     rows.push([])
-    rows.push([`--- FORECASTED PERIODS (${horizon} MONTH HORIZON - P10/P90 CONFIDENCE) ---`, '', '', '', '', ''])
+    rows.push([`--- FORECASTED PERIODS (${horizon} ${activeConfig.unitCsv} HORIZON - P10/P90 CONFIDENCE) ---`, '', '', '', '', ''])
     activeForecasts.forEach(d => {
       const rev = d.revenue || 0
       const exp = d.expenses || 0
@@ -204,32 +315,45 @@ export default function ForecastingDashboard() {
   }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-      <div className="bg-gradient-to-r from-cyan-50 to-blue-50 border-b border-cyan-100 px-7 py-6">
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-slate-50/70 border-b border-slate-200 px-6 py-5">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-md shadow-cyan-200">
-              <HiOutlineArrowTrendingUp className="w-5.5 h-5.5 text-white" />
+            <div className="w-10 h-10 rounded-lg bg-cyan-600 flex items-center justify-center">
+              <HiOutlineArrowTrendingUp className="w-5 h-5 text-white" />
             </div>
             <div>
               <h2 className="text-[#111827] text-[18px] font-bold">Financial Forecasting</h2>
               <p className="text-[13px] text-[#64748B] mt-0.5">Predictive analysis based on historical journal entries</p>
             </div>
           </div>
-          <div className="flex items-center gap-3 no-print">
-            <div className="bg-white/80 backdrop-blur-sm border border-cyan-200/70 rounded-xl p-1 flex items-center shadow-xs">
-              {[
-                { label: '3M', value: 3 },
-                { label: '6M', value: 6 },
-                { label: '12M', value: 12 }
-              ].map(opt => (
+          <div className="flex flex-wrap items-center gap-3 no-print">
+            <div className="bg-white border border-slate-200 rounded-lg p-1 flex items-center">
+              {Object.entries(PERIOD_CONFIG).map(([key, cfg]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handlePeriodChange(key)}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                    period === key
+                      ? 'bg-cyan-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {cfg.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-lg p-1 flex items-center">
+              {activeConfig.horizons.map(opt => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => setHorizon(opt.value)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
                     horizon === opt.value
-                      ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-xs'
+                      ? 'bg-cyan-600 text-white'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -239,9 +363,9 @@ export default function ForecastingDashboard() {
             </div>
 
             <button
-              onClick={printReport}
+              onClick={() => exportForecastPdf(data, { period, horizon, periodLabel: activeConfig.label, unitLabel: activeConfig.unitCsv })}
               className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:border-slate-300 shadow-sm transition-all duration-200"
-              title="Print to PDF"
+              title="Export to PDF"
             >
               <FaPrint className="w-3.5 h-3.5" />
             </button>
@@ -284,50 +408,38 @@ export default function ForecastingDashboard() {
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200/60 p-5 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5">
-                <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-200/20 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="relative">
-                  <h3 className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider mb-2">Avg Historical Revenue</h3>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-2xl font-black text-emerald-800 tabular-nums">{formatMoney(avgRevenue)}</span>
-                    <span className="text-xs font-semibold text-emerald-600/60">/mo</span>
-                  </div>
+              <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-5">
+                <h3 className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider mb-1.5">Avg Historical Revenue</h3>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-emerald-800 tabular-nums">{formatMoney(avgRevenue)}</span>
+                  <span className="text-xs font-semibold text-emerald-600/70">{activeConfig.unitSuffix}</span>
                 </div>
               </div>
               
-              <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-rose-50 to-pink-50 border border-rose-200/60 p-5 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5">
-                <div className="absolute top-0 right-0 w-24 h-24 bg-rose-200/20 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="relative">
-                  <h3 className="text-[11px] font-bold text-rose-700 uppercase tracking-wider mb-2">Avg Historical Expenses</h3>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-2xl font-black text-rose-800 tabular-nums">{formatMoney(avgExpenses)}</span>
-                    <span className="text-xs font-semibold text-rose-600/60">/mo</span>
-                  </div>
+              <div className="rounded-lg bg-rose-50/70 border border-rose-200 p-5">
+                <h3 className="text-[11px] font-bold text-rose-700 uppercase tracking-wider mb-1.5">Avg Historical Expenses</h3>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-rose-800 tabular-nums">{formatMoney(avgExpenses)}</span>
+                  <span className="text-xs font-semibold text-rose-600/70">{activeConfig.unitSuffix}</span>
                 </div>
               </div>
 
-              <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-teal-50 to-emerald-50 border border-teal-200/60 p-5 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5">
-                <div className="absolute top-0 right-0 w-24 h-24 bg-teal-200/20 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="relative">
-                  <h3 className="text-[11px] font-bold text-teal-700 uppercase tracking-wider mb-2">Projected Net Margin</h3>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-2xl font-black text-teal-800 tabular-nums">+{formatMoney(projectedNetProfit)}</span>
-                    <span className="text-xs font-semibold text-teal-600/60">/mo</span>
-                  </div>
-                  <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 bg-teal-200/60 text-teal-900 rounded">Cash Flow Positive</span>
+              <div className="rounded-lg bg-teal-50/70 border border-teal-200 p-5">
+                <h3 className="text-[11px] font-bold text-teal-700 uppercase tracking-wider mb-1.5">Projected Net Margin</h3>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-teal-800 tabular-nums">{projectedNetProfit >= 0 ? '+' : ''}{formatMoney(projectedNetProfit)}</span>
+                  <span className="text-xs font-semibold text-teal-600/70">{activeConfig.unitSuffix}</span>
                 </div>
+                <span className="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 bg-teal-100 text-teal-800 rounded">Cash Flow Positive</span>
               </div>
 
-              <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200/60 p-5 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5">
-                <div className="absolute top-0 right-0 w-24 h-24 bg-blue-200/20 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="relative">
-                  <h3 className="text-[11px] font-bold text-blue-700 uppercase tracking-wider mb-2">Horizon & Confidence</h3>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-2xl font-black text-blue-800">{horizon} Months</span>
-                    <span className="text-xs font-semibold text-blue-600/60">ahead</span>
-                  </div>
-                  <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 bg-blue-200/60 text-blue-900 rounded">90% Confidence Interval</span>
+              <div className="rounded-lg bg-blue-50/70 border border-blue-200 p-5">
+                <h3 className="text-[11px] font-bold text-blue-700 uppercase tracking-wider mb-1.5">Horizon & Confidence</h3>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-blue-800">{horizon} {activeConfig.unitNoun}</span>
+                  <span className="text-xs font-semibold text-blue-600/70">ahead</span>
                 </div>
+                <span className="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 bg-blue-100 text-blue-800 rounded">90% Confidence Interval</span>
               </div>
             </div>
 
@@ -351,6 +463,7 @@ export default function ForecastingDashboard() {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis
                       dataKey="month"
+                      interval={1}
                       tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
                       axisLine={{ stroke: '#cbd5e1' }}
                       tickLine={false}

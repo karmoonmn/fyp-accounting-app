@@ -225,8 +225,30 @@ export default function ChatsPage() {
     if (!tid) return
     setMsgsLoading(true)
     const data = await fetchMessages(tid)
-    setMessages(data)
+    const pendingText = sessionStorage.getItem(`pending_in_flight_${tid}`)
+    if (pendingText && data.length === 0) {
+      setMessages([{ id: `u-pending-${Date.now()}`, role: 'user', content: pendingText }])
+      setIsSending(true)
+    } else {
+      setMessages(data)
+    }
     setMsgsLoading(false)
+
+    if (pendingText) {
+      let attempts = 0
+      const poll = setInterval(async () => {
+        attempts += 1
+        const latest = await fetchMessages(tid)
+        const stillInFlight = sessionStorage.getItem(`pending_in_flight_${tid}`)
+        if (latest.some(m => m.role === 'assistant') || !stillInFlight || attempts >= 20) {
+          clearInterval(poll)
+          sessionStorage.removeItem(`pending_in_flight_${tid}`)
+          if (latest.length > 0) setMessages(latest)
+          setIsSending(false)
+          loadThreads()
+        }
+      }, 1500)
+    }
 
     // Restore pendingAction from sessionStorage or chat_thread_memory
     const savedAction = sessionStorage.getItem(`pending_action_${tid}`)

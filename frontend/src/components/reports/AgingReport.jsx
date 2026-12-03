@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { api } from '../../api'
 import { useAuth } from '../../context/AuthContext'
 import { FaPrint, FaDownload } from 'react-icons/fa'
-import { exportToCsv, printReport } from '../../utils/exportReport'
+import { exportToCsv } from '../../utils/exportReport'
+import { exportAgingPdf } from '../../utils/pdfReport'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import {
   HiOutlineClock,
@@ -81,13 +82,13 @@ export default function AgingReport({ type }) {
   }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
       {/* Header */}
-      <div className={`bg-gradient-to-r ${isAR ? 'from-amber-50 to-orange-50 border-amber-100' : 'from-rose-50 to-pink-50 border-rose-100'} border-b px-7 py-6`}>
+      <div className="bg-slate-50/70 border-b border-slate-200 px-6 py-5">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${isAR ? 'from-amber-500 to-orange-600 shadow-amber-200' : 'from-rose-500 to-pink-600 shadow-rose-200'} flex items-center justify-center shadow-md`}>
-              <HiOutlineClock className="w-5.5 h-5.5 text-white" />
+            <div className={`w-10 h-10 rounded-lg ${isAR ? 'bg-amber-600' : 'bg-rose-600'} flex items-center justify-center`}>
+              <HiOutlineClock className="w-5 h-5 text-white" />
             </div>
             <div>
               <h2 className="text-[#111827] text-[18px] font-bold">
@@ -100,9 +101,9 @@ export default function AgingReport({ type }) {
           </div>
           <div className="flex items-center gap-2 no-print">
             <button
-              onClick={printReport}
+              onClick={() => exportAgingPdf(data, { type })}
               className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:border-slate-300 shadow-sm transition-all duration-200"
-              title="Print to PDF"
+              title="Export to PDF"
             >
               <FaPrint className="w-3.5 h-3.5" />
             </button>
@@ -140,15 +141,15 @@ export default function AgingReport({ type }) {
               {data.buckets.map((bucket, i) => (
                 <div
                   key={bucket.name}
-                  className={`${bgColors[i] || 'bg-slate-50'} ${borderColors[i] || 'border-slate-200'} border rounded-xl p-4 text-center transition-all duration-200 hover:shadow-md hover:-translate-y-0.5`}
+                  className={`${bgColors[i] || 'bg-slate-50'} ${borderColors[i] || 'border-slate-200'} border rounded-lg p-4 text-center`}
                 >
                   <div className="text-[11px] text-slate-500 font-bold uppercase tracking-wider mb-1.5">{bucket.name}</div>
-                  <div className="text-lg font-black tabular-nums" style={{ color: colors[i] }}>{formatMoney(bucket.amount)}</div>
+                  <div className="text-lg font-bold tabular-nums" style={{ color: colors[i] }}>{formatMoney(bucket.amount)}</div>
                 </div>
               ))}
-              <div className="bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 rounded-xl p-4 text-center col-span-2 md:col-span-1 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5">
+              <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-4 text-center col-span-2 md:col-span-1">
                 <div className="text-[11px] text-blue-600 font-bold uppercase tracking-wider mb-1.5">Total</div>
-                <div className="text-xl font-black text-blue-700 tabular-nums">{formatMoney(data.totalAmount)}</div>
+                <div className="text-xl font-bold text-blue-700 tabular-nums">{formatMoney(data.totalAmount)}</div>
               </div>
             </div>
 

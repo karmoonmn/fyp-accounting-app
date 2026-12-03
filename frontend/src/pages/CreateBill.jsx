@@ -7,6 +7,7 @@ import QuickCreateSupplierModal from '../components/QuickCreateSupplierModal'
 import QuickCreateAccountModal from '../components/QuickCreateAccountModal'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../api'
+import { markPendingActionsCompleted } from '../utils/pendingActions'
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10)
@@ -164,6 +165,33 @@ export default function CreateBill() {
     )
   }
 
+  function buildBillPayload() {
+    const trimmedDocNumber = docNumber.trim()
+    if (!trimmedDocNumber) {
+      throw new Error('Bill number is required.')
+    }
+    const payload = {
+      docNumber: trimmedDocNumber,
+      txnDate,
+      dueDate: dueDate || undefined,
+      supplierId: supplierId ? parseInt(supplierId, 10) : undefined,
+      memo,
+      lines: lines
+        .filter(l => l.accountId && Number.parseFloat(l.amount) > 0)
+        .map((l, i) => ({
+          id: l.id,
+          lineNum: i + 1,
+          accountId: parseInt(l.accountId, 10),
+          description: l.description,
+          amount: Number.parseFloat(l.amount),
+        })),
+    }
+    if (payload.lines.length === 0) {
+      throw new Error('Please add at least one line with an account and amount > 0.')
+    }
+    return payload
+  }
+
   async function handleSubmit(e) {
     e.preventDefault()
     setError('')
@@ -176,51 +204,12 @@ export default function CreateBill() {
       const token = await getFreshToken()
       if (!token) throw new Error('Not signed in')
 
-      const payload = {
-        docNumber: docNumber || undefined,
-        txnDate,
-        dueDate: dueDate || undefined,
-        supplierId: supplierId ? parseInt(supplierId, 10) : undefined,
-        memo,
-        lines: lines
-          .filter(l => l.accountId && Number.parseFloat(l.amount) > 0)
-          .map((l, i) => ({
-            id: l.id,
-            lineNum: i + 1,
-            accountId: parseInt(l.accountId, 10),
-            description: l.description,
-            amount: Number.parseFloat(l.amount),
-          }))
-      }
-
-      if (payload.lines.length === 0) {
-        throw new Error('Please add at least one line with an account and amount > 0.')
-      }
-
+      const payload = buildBillPayload()
       const url = isEdit ? `/bill/${id}` : '/bill'
       const method = isEdit ? 'PUT' : 'POST'
 
       await api(url, { method, token, body: payload })
-
-      // Mark any AI pending action as completed so it disables in the chat UI
-      try {
-        for (let i = 0; i < sessionStorage.length; i++) {
-          const key = sessionStorage.key(i)
-          if (key && (key.startsWith('pending_action_') || key.startsWith('floating_pending_action_'))) {
-            const val = sessionStorage.getItem(key)
-            if (val) {
-              const action = JSON.parse(val)
-              if (action && !action.status) {
-                action.status = 'completed'
-                sessionStorage.setItem(key, JSON.stringify(action))
-              }
-            }
-          }
-        }
-      } catch (e) {
-        console.error('Failed to update pending action status', e)
-      }
-
+      markPendingActionsCompleted()
       navigate('/bills')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create bill')
@@ -236,27 +225,13 @@ export default function CreateBill() {
   async function handleSaveAndMakePayment() {
     setError('')
     if (!me || meError) { setError('Sign in and complete registration before creating bills.'); return }
+    const form = document.getElementById('create-bill-form')
+    if (form && !form.reportValidity()) return
     setBusy(true)
     try {
       const token = await getFreshToken()
       if (!token) throw new Error('Not signed in')
-      const payload = {
-        docNumber: docNumber || undefined,
-        txnDate,
-        dueDate: dueDate || undefined,
-        supplierId: supplierId ? parseInt(supplierId, 10) : undefined,
-        memo,
-        lines: lines
-          .filter(l => l.accountId && Number.parseFloat(l.amount) > 0)
-          .map((l, i) => ({
-            id: l.id,
-            lineNum: i + 1,
-            accountId: parseInt(l.accountId, 10),
-            description: l.description,
-            amount: Number.parseFloat(l.amount),
-          }))
-      }
-      if (payload.lines.length === 0) throw new Error('Please add at least one line with an account and amount > 0.')
+      const payload = buildBillPayload()
       const url = isEdit ? `/bill/${id}` : '/bill'
       const method = isEdit ? 'PUT' : 'POST'
       const saved = await api(url, { method, token, body: payload })
@@ -272,6 +247,7 @@ export default function CreateBill() {
           payments: [{ billId: saved.id, amount: Number.parseFloat(saved.totalAmt) || 0 }],
         },
       })
+      markPendingActionsCompleted()
       navigate('/bills')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save bill')

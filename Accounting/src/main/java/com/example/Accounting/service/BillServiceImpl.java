@@ -39,12 +39,17 @@ public class BillServiceImpl implements BillService {
         Company company = companyRepo.findById(companyId)
                 .orElseThrow(() -> new RuntimeException("Company not found"));
         
-        if (billRepo.existsByDocNumberAndCompanyId(req.getDocNumber(), companyId)) {
+        String docNumber = req.getDocNumber() != null ? req.getDocNumber().trim() : "";
+        if (docNumber.isEmpty()) {
+            throw new IllegalArgumentException("Bill number is required.");
+        }
+
+        if (billRepo.existsByDocNumberAndCompanyId(docNumber, companyId)) {
             throw new AccountingException(ErrorCode.DOC_NUMBER_EXISTS);
         }
         
         Bill bill = new Bill();
-        bill.setDocNumber(req.getDocNumber());
+        bill.setDocNumber(docNumber);
         bill.setTxnDate(req.getTxnDate());
         bill.setDueDate(req.getDueDate());
                 bill.setStatus(TransactionStatus.UNPAID);
@@ -126,7 +131,7 @@ public class BillServiceImpl implements BillService {
         JournalEntry journalEntry = JournalEntry.builder()
                 .company(company)
                 .lines(jeLines)
-                .docNumber("JE-BILL-" + req.getDocNumber())
+                .docNumber("JE-BILL-" + docNumber)
                 .txnDate(req.getTxnDate())
                 .totalDebit(totalAmt)
                 .totalCredit(totalAmt)
@@ -154,11 +159,16 @@ public class BillServiceImpl implements BillService {
             throw new RuntimeException("Cannot update a bill that has payments allocated to it.");
         }
 
+        String docNumber = req.getDocNumber() != null ? req.getDocNumber().trim() : "";
+        if (docNumber.isEmpty()) {
+            throw new IllegalArgumentException("Bill number is required.");
+        }
+
         String oldDocNumber = bill.getDocNumber();
-        if (!oldDocNumber.equals(req.getDocNumber()) && billRepo.existsByDocNumberAndCompanyId(req.getDocNumber(), companyId)) {
+        if (!docNumber.equals(oldDocNumber) && billRepo.existsByDocNumberAndCompanyId(docNumber, companyId)) {
             throw new AccountingException(ErrorCode.DOC_NUMBER_EXISTS);
         }
-        bill.setDocNumber(req.getDocNumber());
+        bill.setDocNumber(docNumber);
         bill.setTxnDate(req.getTxnDate());
         bill.setDueDate(req.getDueDate());
 
@@ -170,6 +180,7 @@ public class BillServiceImpl implements BillService {
             bill.setSupplier(null);
         }
 
+        BigDecimal oldTotalAmt = bill.getTotalAmt();
         // Update existing lines or create new ones
         BigDecimal totalAmt = BigDecimal.ZERO;
 
@@ -233,8 +244,7 @@ public class BillServiceImpl implements BillService {
         bill.setBalance(totalAmt);
 
         // Delete old journal entry and create new one
-        Optional<JournalEntry> jeOpt = journalEntryRepo.findByDocNumberAndCompanyId("JE-BILL-" + oldDocNumber, companyId);
-        jeOpt.ifPresent(journalEntryRepo::delete);
+        deleteMatchingBillJournalEntry("JE-BILL-" + oldDocNumber, companyId, oldTotalAmt);
 
         Account apAccount = accountRepo.findByNameAndCompanyId("Accounts Payable", companyId)
                 .orElseThrow(() -> new RuntimeException("Accounts Payable not found"));
@@ -252,7 +262,7 @@ public class BillServiceImpl implements BillService {
         JournalEntry journalEntry = JournalEntry.builder()
                 .company(bill.getCompany())
                 .lines(jeLines)
-                .docNumber("JE-BILL-" + req.getDocNumber())
+                .docNumber("JE-BILL-" + docNumber)
                 .txnDate(req.getTxnDate())
                 .totalDebit(totalAmt)
                 .totalCredit(totalAmt)
@@ -301,12 +311,26 @@ public class BillServiceImpl implements BillService {
             throw new RuntimeException("Cannot delete a bill that has payments allocated to it.");
         }
 
-        Optional<JournalEntry> jeOpt = journalEntryRepo.findByDocNumberAndCompanyId("JE-BILL-" + bill.getDocNumber(), companyId);
-        if (jeOpt.isPresent()) {
-            journalEntryRepo.delete(jeOpt.get());
-        }
+        deleteMatchingBillJournalEntry("JE-BILL-" + bill.getDocNumber(), companyId, bill.getTotalAmt());
 
         billRepo.delete(bill);
+    }
+
+    private void deleteMatchingBillJournalEntry(String jeDocNumber, Long companyId, BigDecimal expectedAmt) {
+        List<JournalEntry> matches = journalEntryRepo.findAllByDocNumberAndCompanyId(jeDocNumber, companyId);
+        if (matches.isEmpty()) {
+            return;
+        }
+        if (matches.size() == 1) {
+            journalEntryRepo.delete(matches.get(0));
+            return;
+        }
+        JournalEntry bestMatch = matches.stream()
+                .filter(je -> expectedAmt != null && je.getTotalDebit() != null
+                        && je.getTotalDebit().compareTo(expectedAmt) == 0)
+                .findFirst()
+                .orElse(matches.get(0));
+        journalEntryRepo.delete(bestMatch);
     }
 
     @Override
