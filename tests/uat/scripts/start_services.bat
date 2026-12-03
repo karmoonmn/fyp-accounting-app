@@ -4,7 +4,7 @@ echo ============================================================
 echo   Launching AI Accounting System for UAT Testing...
 echo ============================================================
 
-set ROOT=%~dp0
+for %%I in ("%~dp0..\..\..") do set "ROOT=%%~fI\"
 
 echo [1/4] Starting Java Accounting Backend (:8080)...
 start "Java Spring Boot Backend (:8080)" cmd /k "cd /d %ROOT%Accounting && mvnw.cmd spring-boot:run"
@@ -26,5 +26,5 @@ echo - Agent Service: http://localhost:8002
 echo - ML Service:    http://localhost:8001
 echo.
 echo To run overnight UAT tests:
-echo agent-service\venv\Scripts\python.exe run_overnight_uat.py
+echo agent-service\venv\Scripts\python.exe tests\uat\run_overnight_uat.py
 echo ============================================================

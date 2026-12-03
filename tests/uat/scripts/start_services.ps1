@@ -7,7 +7,7 @@
 #   4. React Frontend (Vite :5173)
 # ==============================================================================
 
-$Root = $PSScriptRoot
+$Root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "  Launching AI Accounting System for UAT Testing..." -ForegroundColor Cyan
@@ -37,5 +37,5 @@ Write-Host "• Agent Service: http://localhost:8002" -ForegroundColor White
 Write-Host "• ML Service:    http://localhost:8001" -ForegroundColor White
 Write-Host ""
 Write-Host "To execute the automated overnight test suite at any time, run:" -ForegroundColor Cyan
-Write-Host "  agent-service\venv\Scripts\python.exe run_overnight_uat.py" -ForegroundColor Yellow
+Write-Host "  agent-service\venv\Scripts\python.exe tests\uat\run_overnight_uat.py" -ForegroundColor Yellow
 Write-Host "============================================================" -ForegroundColor Cyan
