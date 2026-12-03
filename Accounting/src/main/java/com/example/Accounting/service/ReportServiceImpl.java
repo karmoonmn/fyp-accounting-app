@@ -393,7 +393,7 @@ public class ReportServiceImpl implements ReportService {
             if (account.getAccountType() == AccountType.REVENUE) {
                 BigDecimal amount = credit.subtract(debit);
                 historicalRevenue.put(key, historicalRevenue.get(key).add(amount));
-                revByCategory.computeIfAbsent(account.getAccountName(), k -> {
+                revByCategory.computeIfAbsent(account.getName(), k -> {
                     Map<String, BigDecimal> m = new LinkedHashMap<>();
                     historicalRevenue.keySet().forEach(p -> m.put(p, BigDecimal.ZERO));
                     return m;
@@ -401,7 +401,7 @@ public class ReportServiceImpl implements ReportService {
             } else if (account.getAccountType() == AccountType.EXPENSE) {
                 BigDecimal amount = debit.subtract(credit);
                 historicalExpense.put(key, historicalExpense.get(key).add(amount));
-                expByCategory.computeIfAbsent(account.getAccountName(), k -> {
+                expByCategory.computeIfAbsent(account.getName(), k -> {
                     Map<String, BigDecimal> m = new LinkedHashMap<>();
                     historicalExpense.keySet().forEach(p -> m.put(p, BigDecimal.ZERO));
                     return m;
