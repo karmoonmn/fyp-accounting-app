@@ -11,37 +11,46 @@ import logging
 import uuid
 from typing import Optional
 
+from app.config import settings
+
 logger = logging.getLogger(__name__)
 
 # Lazy-loaded singletons
 _analyzer = None
 _anonymizer = None
+_pii_disabled = False
 
 
 def _get_analyzer():
-    global _analyzer
+    global _analyzer, _pii_disabled
+    if _pii_disabled or not settings.enable_pii_masking:
+        return None
     if _analyzer is None:
         try:
             from presidio_analyzer import AnalyzerEngine
             _analyzer = AnalyzerEngine()
             logger.info("Presidio AnalyzerEngine initialized.")
-        except ImportError:
+        except Exception as e:
+            _pii_disabled = True
             logger.warning(
-                "presidio-analyzer not installed. PII masking disabled."
+                "Presidio AnalyzerEngine unavailable (%s). PII masking disabled.", e
             )
     return _analyzer
 
 
 def _get_anonymizer():
-    global _anonymizer
+    global _anonymizer, _pii_disabled
+    if _pii_disabled or not settings.enable_pii_masking:
+        return None
     if _anonymizer is None:
         try:
             from presidio_anonymizer import AnonymizerEngine
             _anonymizer = AnonymizerEngine()
             logger.info("Presidio AnonymizerEngine initialized.")
-        except ImportError:
+        except Exception as e:
+            _pii_disabled = True
             logger.warning(
-                "presidio-anonymizer not installed. PII masking disabled."
+                "Presidio AnonymizerEngine unavailable (%s). PII masking disabled.", e
             )
     return _anonymizer
 

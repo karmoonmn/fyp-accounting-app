@@ -8,8 +8,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -43,6 +45,10 @@ public class FirebaseConfig {
     }
 
     private static InputStream openCredentialsStream() throws IOException {
+        String inlineJson = System.getenv("FIREBASE_SERVICE_ACCOUNT_JSON");
+        if (inlineJson != null && !inlineJson.isBlank()) {
+            return new ByteArrayInputStream(inlineJson.trim().getBytes(StandardCharsets.UTF_8));
+        }
         String envPath = System.getenv("GOOGLE_APPLICATION_CREDENTIALS");
         if (envPath != null && !envPath.isBlank()) {
             Path p = Paths.get(envPath);

@@ -32,6 +32,14 @@ public class AgentBridgeController {
     @Value("${agent.service.url:http://127.0.0.1:8002}")
     private String agentServiceUrl;
 
+    private String normalizedAgentUrl() {
+        String base = agentServiceUrl.trim().replaceAll("/+$", "");
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            base = "https://" + base;
+        }
+        return base;
+    }
+
     private final RestTemplate restTemplate = new RestTemplate();
     private final SupabaseService supabaseService;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -79,7 +87,7 @@ public class AgentBridgeController {
 
         try {
             ResponseEntity<String> response = restTemplate.postForEntity(
-                    agentServiceUrl + "/agent/chat", request, String.class);
+                    normalizedAgentUrl() + "/agent/chat", request, String.class);
 
             String responseBody = response.getBody();
             if (persist && userId != null && responseBody != null) {
@@ -113,7 +121,7 @@ public class AgentBridgeController {
 
         try {
             ResponseEntity<String> response = restTemplate.postForEntity(
-                    agentServiceUrl + "/agent/confirm/" + threadId, request, String.class);
+                    normalizedAgentUrl() + "/agent/confirm/" + threadId, request, String.class);
 
             String action = payload != null && payload.get("action") != null
                     ? payload.get("action").toString()
@@ -141,7 +149,7 @@ public class AgentBridgeController {
 
         try {
             ResponseEntity<String> response = restTemplate.postForEntity(
-                    agentServiceUrl + "/agent/confirm/" + threadId, request, String.class);
+                    normalizedAgentUrl() + "/agent/confirm/" + threadId, request, String.class);
 
             persistPostConfirmation(threadId, response.getBody(), "cancelled");
             return ResponseEntity.ok(response.getBody());
@@ -158,7 +166,7 @@ public class AgentBridgeController {
     public ResponseEntity<String> history(@PathVariable String threadId) {
         try {
             ResponseEntity<String> response = restTemplate.getForEntity(
-                    agentServiceUrl + "/agent/history/" + threadId, String.class);
+                    normalizedAgentUrl() + "/agent/history/" + threadId, String.class);
             return ResponseEntity.ok(response.getBody());
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

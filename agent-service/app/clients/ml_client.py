@@ -19,7 +19,7 @@ def _get_client() -> httpx.AsyncClient:
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
             base_url=settings.ml_service_url,
-            timeout=60.0,  # ML predictions can be slow
+            timeout=90.0,  # ML predictions + cold starts can take a moment
         )
     return _client
 

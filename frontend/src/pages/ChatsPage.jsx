@@ -13,11 +13,9 @@ import {
   HiOutlineClock,
 } from 'react-icons/hi2'
 import DashboardLayout from '../components/DashboardLayout'
-import { api } from '../api'
+import { api, API_BASE } from '../api'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8080'
 
 /* ─── Helpers ──────────────────────────────────────────────────────────────── */
 

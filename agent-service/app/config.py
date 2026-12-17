@@ -1,6 +1,7 @@
 """Agent Service Configuration — loads from .env"""
 
 from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from typing import Optional, Literal
 
@@ -44,6 +45,17 @@ class Settings(BaseSettings):
 
     # ── Agent Service ─────────────────────────────────────────
     agent_port: int = 8002
+    enable_pii_masking: bool = True
+
+    @field_validator("spring_boot_base_url", "ml_service_url", mode="before")
+    @classmethod
+    def _normalize_service_url(cls, v: str) -> str:
+        if not isinstance(v, str):
+            return v
+        url = v.strip().rstrip("/")
+        if url and not url.startswith(("http://", "https://")):
+            url = f"https://{url}"
+        return url
 
     # ── Persistence / Checkpointing ───────────────────────────
     checkpoint_backend: str = "sqlite"  # "sqlite" or "postgres"

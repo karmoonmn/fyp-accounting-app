@@ -13,6 +13,7 @@ import {
 } from 'react-icons/hi2'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
+import { API_BASE } from '../api'
 
 const QUICK_PROMPTS = [
   { emoji: '📊', text: 'What was my revenue last month?' },
@@ -20,8 +21,6 @@ const QUICK_PROMPTS = [
   { emoji: '🔮', text: 'Forecast next 3 months expenses' },
   { emoji: '📄', text: 'Create an invoice for $500' },
 ]
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8080'
 
 const WELCOME_MESSAGE = {
   id: 'welcome',

@@ -20,7 +20,7 @@ def _get_client() -> httpx.AsyncClient:
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
             base_url=settings.spring_boot_base_url,
-            timeout=30.0,
+            timeout=90.0,
         )
     return _client
 

@@ -7,8 +7,14 @@ from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 import datetime
+import os
 
 app = FastAPI(title="Financial Forecasting ML Service")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "ml-service"}
 
 class HistoricalDataPoint(BaseModel):
     month: str
@@ -222,4 +228,5 @@ def predict(request: PredictRequest):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    port = int(os.environ.get("PORT", "8001"))
+    uvicorn.run(app, host="0.0.0.0", port=port)

@@ -16,10 +16,15 @@ import java.util.Map;
 public class ForecastMlClient {
 
     private final RestTemplate restTemplate;
-    private final String mlServiceUrl = "http://127.0.0.1:8001/predict";
+    private final String mlServiceUrl;
 
-    public ForecastMlClient() {
+    public ForecastMlClient(@Value("${ml.service.url:http://127.0.0.1:8001}") String mlServiceBaseUrl) {
         this.restTemplate = new RestTemplate();
+        String base = mlServiceBaseUrl.trim().replaceAll("/+$", "");
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            base = "https://" + base;
+        }
+        this.mlServiceUrl = base.endsWith("/predict") ? base : base + "/predict";
     }
 
     public MlPredictResponse predict(MlPredictRequest request) {

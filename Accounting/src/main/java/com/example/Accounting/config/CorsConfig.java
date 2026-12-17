@@ -18,7 +18,7 @@ public class CorsConfig {
             @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000}") String allowedOrigins) {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowCredentials(true);
-        config.setAllowedOrigins(parseOrigins(allowedOrigins));
+        config.setAllowedOriginPatterns(parseOrigins(allowedOrigins));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setExposedHeaders(List.of("Authorization"));
@@ -31,6 +31,8 @@ public class CorsConfig {
         return Arrays.stream(csv.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
+                .map(s -> s.replaceAll("/+$", ""))
+                .map(s -> (s.startsWith("http://") || s.startsWith("https://")) ? s : "https://" + s)
                 .toList();
     }
 }

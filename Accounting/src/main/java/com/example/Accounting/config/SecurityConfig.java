@@ -44,7 +44,7 @@ public class SecurityConfig {
                             response.getWriter().write("{\"message\":\"Forbidden\"}");
                         }))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/error").permitAll()
+                        .requestMatchers("/error", "/health").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/register-company").permitAll()
                         .requestMatchers(HttpMethod.DELETE, "/api/threads/**").authenticated()
