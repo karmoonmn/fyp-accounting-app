@@ -29,15 +29,9 @@ services:
       - key: GOOGLE_API_KEYS
         sync: false
       - key: SPRING_BOOT_BASE_URL
-        fromService:
-          type: web
-          name: finflow-backend
-          property: host
+        value: https://finflow-backend-3jhm.onrender.com
       - key: ML_SERVICE_URL
-        fromService:
-          type: web
-          name: finflow-ml
-          property: host
+        value: https://finflow-ml-xonv.onrender.com
 
   # 3. Core Accounting Backend (Spring Boot / Java 17 Docker)
   - type: web
@@ -53,15 +47,9 @@ services:
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
       - key: AGENT_SERVICE_URL
-        fromService:
-          type: web
-          name: finflow-agent
-          property: host
+        value: https://finflow-agent-5921.onrender.com
       - key: ML_SERVICE_URL
-        fromService:
-          type: web
-          name: finflow-ml
-          property: host
+        value: https://finflow-ml-xonv.onrender.com
 
   # 4. React Frontend (Static Site — always on, free CDN)
   - type: web
@@ -78,10 +66,7 @@ services:
       - key: PUPPETEER_SKIP_DOWNLOAD
         value: "true"
       - key: VITE_API_BASE_URL
-        fromService:
-          type: web
-          name: finflow-backend
-          property: host
+        value: https://finflow-backend-3jhm.onrender.com
       - key: VITE_FIREBASE_API_KEY
         sync: false
       - key: VITE_FIREBASE_AUTH_DOMAIN
