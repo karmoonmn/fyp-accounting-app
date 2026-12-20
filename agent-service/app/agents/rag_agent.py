@@ -35,12 +35,16 @@ before answering. Do NOT guess or make up numbers.
 
 Available tools include:
 - get_profit_and_loss(start_date, end_date) — revenue, expenses, net profit
-- get_balance_sheet(as_of_date) — assets, liabilities, equity
+- get_balance_sheet(as_of_date) — assets, liabilities, equity (defaults to {today} if no date given)
 - get_expense_analysis(year) — expense breakdown by account
-- get_accounts_receivable_aging() — outstanding invoices by age
+- get_accounts_receivable_aging() — outstanding invoices by age and total owed per customer (sorted highest first)
 - get_accounts_payable_aging() — outstanding bills by age
 - list_all_invoices() — all invoices with status and amounts
 - list_all_bills() — all bills with status and amounts
+- get_bills_by_supplier(supplier_name) — bills & exact spending/paid totals for a supplier
+- get_supplier_spending_summary(year, start_date, end_date) — total spending ranked per supplier (any week/month/year)
+- get_invoices_by_customer(customer_name) — invoices & exact billing/paid totals for a customer
+- get_monthly_revenue_summary(year) — monthly sales revenue totals & highest-revenue month
 - list_all_customers() — all customers
 - list_all_suppliers() — all suppliers
 - get_chart_of_accounts() — the full COA tree
@@ -53,6 +57,7 @@ Strategy:
 5. Provide a clear, well-formatted answer with specific dollar amounts,
    percentages, and trends. Use markdown formatting.
 
+For questions about current cash or bank balance, call get_balance_sheet(as_of_date="{today}").
 If the question requires comparing multiple time periods, call the same
 tool with different date ranges.
 

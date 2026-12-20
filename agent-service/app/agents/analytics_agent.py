@@ -130,19 +130,37 @@ async def analytics_agent(state: AgentState) -> dict[str, Any]:
                 "error": str(e),
             })
 
-    # Step 4: Synthesize results into natural language
+    # Step 4: Gather actual monthly totals for comparison context & synthesize
+    actual_monthly_expenses: dict[str, float] = {}
+    actual_monthly_revenue: dict[str, float] = {}
+    try:
+        bills = await spring_boot_client.list_bills(token, company_id)
+        for b in bills:
+            ym = str(b.get("txnDate") or "")[:7]
+            if ym:
+                actual_monthly_expenses[ym] = round(actual_monthly_expenses.get(ym, 0.0) + float(b.get("totalAmt") or 0), 2)
+        invoices = await spring_boot_client.list_invoices(token, company_id)
+        for inv in invoices:
+            ym = str(inv.get("txnDate") or "")[:7]
+            if ym:
+                actual_monthly_revenue[ym] = round(actual_monthly_revenue.get(ym, 0.0) + float(inv.get("totalAmt") or 0), 2)
+    except Exception as e:
+        logger.warning("Failed to fetch actual monthly totals for analytics synthesis: %s", e)
+
     synthesis_messages = [
         SystemMessage(content=(
             "You are a financial analyst. Interpret these ML forecasting results "
             "and provide actionable insights. Use markdown formatting.\n"
             "Include:\n"
             "- Monthly projections with dollar amounts\n"
+            "- Comparison with actual historical monthly totals if asked\n"
             "- Trends (increasing/decreasing)\n"
             "- Confidence/reliability notes based on model metrics\n"
             "- Actionable recommendations."
         )),
         HumanMessage(content=(
             f"User's question: {state['user_input']}\n\n"
+            f"Actual monthly totals:\n{json.dumps({'expenses_by_month': dict(sorted(actual_monthly_expenses.items())), 'revenue_by_month': dict(sorted(actual_monthly_revenue.items()))}, indent=2)}\n\n"
             f"Forecast results:\n{json.dumps(results, indent=2, default=str)}"
         ))
     ]

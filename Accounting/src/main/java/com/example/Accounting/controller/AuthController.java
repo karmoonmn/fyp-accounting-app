@@ -3,22 +3,29 @@ package com.example.Accounting.controller;
 import com.example.Accounting.model.User;
 import com.example.Accounting.repo.CompanyRepo;
 import com.example.Accounting.repo.UserRepo;
+import com.example.Accounting.request.AcceptInviteRequest;
+import com.example.Accounting.request.InviteUserRequest;
 import com.example.Accounting.request.RegisterCompanyRequest;
 import com.example.Accounting.request.RegisterUserRequest;
 import com.example.Accounting.security.AccountingPrincipal;
 import com.example.Accounting.security.SecurityUtils;
 import com.example.Accounting.service.AuthRegistrationService;
+import com.example.Accounting.service.InvitationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.Builder;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -27,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthRegistrationService authRegistrationService;
+    private final InvitationService invitationService;
     private final UserRepo userRepo;
     private final CompanyRepo companyRepo;
 
@@ -79,6 +87,39 @@ public class AuthController {
                 .email(user.getEmail())
                 .role(user.getRole().name())
                 .build();
+    }
+
+    @PostMapping("/invite")
+    public InvitationService.InviteResult inviteUser(
+            @Valid @RequestBody InviteUserRequest body) {
+        AccountingPrincipal p = SecurityUtils.currentPrincipal()
+                .orElseThrow(() -> new IllegalStateException("Unauthenticated"));
+        return invitationService.createAndSendInvite(body, p);
+    }
+
+    @PostMapping("/invite/{id}/resend")
+    public InvitationService.InviteResult resendInvite(@PathVariable Long id) {
+        AccountingPrincipal p = SecurityUtils.currentPrincipal()
+                .orElseThrow(() -> new IllegalStateException("Unauthenticated"));
+        return invitationService.resendInvite(id, p);
+    }
+
+    @DeleteMapping("/invite/{id}")
+    public ResponseEntity<Void> revokeInvite(@PathVariable Long id) {
+        AccountingPrincipal p = SecurityUtils.currentPrincipal()
+                .orElseThrow(() -> new IllegalStateException("Unauthenticated"));
+        invitationService.revokeInvite(id, p);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/invite/validate")
+    public InvitationService.ValidateResult validateInvite(@RequestParam("token") String token) {
+        return invitationService.validateInvite(token);
+    }
+
+    @PostMapping("/invite/accept")
+    public InvitationService.AcceptResult acceptInvite(@Valid @RequestBody AcceptInviteRequest body) {
+        return invitationService.acceptInvite(body);
     }
 
     private static String bearerToken(HttpServletRequest request) {

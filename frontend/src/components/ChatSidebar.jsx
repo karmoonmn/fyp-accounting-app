@@ -12,19 +12,7 @@ import {
 import { API_BASE } from '../api'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
-
-function formatMarkdown(text) {
-  if (!text) return ''
-  return text
-    // Bold: **text** → <strong>text</strong>
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    // Inline code: `text` → <code>text</code>
-    .replace(/`([^`]+)`/g, '<code style="background:#E5E7EB;padding:1px 5px;border-radius:4px;font-size:12px">$1</code>')
-    // Bullet points: lines starting with * or • or - (after bold is already processed)
-    .replace(/^[\*•\-]\s+(.*)$/gm, '<div style="padding-left:12px">• $1</div>')
-    // Line breaks
-    .replace(/\n/g, '<br/>')
-}
+import MarkdownMessage from './MarkdownMessage'
 
 function MessageBubble({ message }) {
   const isUser = message.role === 'user'
@@ -57,7 +45,7 @@ function MessageBubble({ message }) {
             {displayText && <div className="whitespace-pre-wrap">{displayText}</div>}
           </>
         ) : (
-          <div dangerouslySetInnerHTML={{ __html: formatMarkdown(message.content) }} />
+          <MarkdownMessage content={message.content} />
         )}
       </div>
     </div>

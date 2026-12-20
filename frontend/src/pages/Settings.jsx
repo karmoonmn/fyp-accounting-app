@@ -27,7 +27,7 @@ import QuickCreateSupplierModal from '../components/QuickCreateSupplierModal'
 export default function Settings() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { me, meError, getFreshToken, refreshMe } = useAuth()
+  const { me, meError, getFreshToken, refreshMe, signOut } = useAuth()
   
   // Tab states: 'account' | 'company' | 'users' | 'contacts'
   const [activeTab, setActiveTab] = useState('account')
@@ -58,6 +58,7 @@ export default function Settings() {
   })
   
   const [usersList, setUsersList] = useState([])
+  const [pendingInvites, setPendingInvites] = useState([])
   const [customers, setCustomers] = useState([])
   const [suppliers, setSuppliers] = useState([])
   
@@ -74,6 +75,7 @@ export default function Settings() {
   
   // User creation (invite) form state
   const [showInviteModal, setShowInviteModal] = useState(false)
+  const [inviteMode, setInviteMode] = useState('email') // 'email' | 'direct'
   const [inviteState, setInviteState] = useState({
     name: '',
     email: '',
@@ -86,6 +88,10 @@ export default function Settings() {
   // Customer/Supplier Modal states
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false)
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false)
+
+  // Delete Company Modal states
+  const [showDeleteCompanyModal, setShowDeleteCompanyModal] = useState(false)
+  const [deleteCompanyConfirmText, setDeleteCompanyConfirmText] = useState('')
 
   // Fetch Settings Data
   async function loadSettingsData() {
@@ -106,6 +112,9 @@ export default function Settings() {
         }
         if (data.users) {
           setUsersList(data.users)
+        }
+        if (data.pendingInvites) {
+          setPendingInvites(data.pendingInvites)
         }
       }
       
@@ -170,6 +179,32 @@ export default function Settings() {
     }
   }
 
+
+  async function handleDeleteCompany() {
+    if (deleteCompanyConfirmText.trim() !== (companyProfile.name || '').trim()) return
+    setBusy(true)
+    setError('')
+    setSuccess('')
+    try {
+      const token = await getFreshToken()
+      if (!token) throw new Error('Authentication required')
+
+      await api('/settings/company', {
+        method: 'DELETE',
+        token,
+      })
+
+      setShowDeleteCompanyModal(false)
+      await signOut()
+      navigate('/login', { replace: true })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete company')
+      setShowDeleteCompanyModal(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   // Handle Password Change
   async function handlePasswordChange(e) {
     e.preventDefault()
@@ -208,6 +243,7 @@ export default function Settings() {
     }
   }
 
+
   // Save Company Profile
   async function handleSaveCompany(e) {
     e.preventDefault()
@@ -234,6 +270,7 @@ export default function Settings() {
     }
   }
 
+
   // User Management Actions
   async function handleInviteUser(e) {
     e.preventDefault()
@@ -243,14 +280,37 @@ export default function Settings() {
     try {
       const token = await getFreshToken()
       if (!token) throw new Error('Authentication required')
-      
-      await api('/auth/register-user', {
-        method: 'POST',
-        token,
-        body: inviteState
-      })
-      
-      setSuccess(`User ${inviteState.name} invited successfully!`)
+
+      if (inviteMode === 'email') {
+        const res = await api('/auth/invite', {
+          method: 'POST',
+          token,
+          body: {
+            email: inviteState.email,
+            name: inviteState.name,
+            phoneNumber: inviteState.phoneNumber || undefined,
+            addr: inviteState.addr || undefined,
+            role: inviteState.role,
+          },
+        })
+        if (res?.emailSent) {
+          setSuccess(`Invitation email sent to ${res.email}!`)
+        } else if (res?.inviteUrl) {
+          setSuccess(
+            `Invitation created for ${res.email} (SMTP not configured — share this invite link: ${res.inviteUrl})`,
+          )
+        } else {
+          setSuccess(`Invitation created for ${inviteState.email}!`)
+        }
+      } else {
+        await api('/auth/register-user', {
+          method: 'POST',
+          token,
+          body: inviteState
+        })
+        setSuccess(`User ${inviteState.name} invited successfully!`)
+      }
+
       setShowInviteModal(false)
       setInviteState({
         name: '',
@@ -268,6 +328,58 @@ export default function Settings() {
       setBusy(false)
     }
   }
+
+
+  async function handleResendInvite(inviteId) {
+    setError('')
+    setSuccess('')
+    setBusy(true)
+    try {
+      const token = await getFreshToken()
+      if (!token) throw new Error('Authentication required')
+      const res = await api(`/auth/invite/${inviteId}/resend`, {
+        method: 'POST',
+        token,
+      })
+      if (res?.emailSent) {
+        setSuccess(`Invitation resent to ${res.email}.`)
+      } else if (res?.inviteUrl) {
+        setSuccess(
+          `Invitation refreshed for ${res.email} (SMTP not configured — share this invite link: ${res.inviteUrl})`,
+        )
+      } else {
+        setSuccess('Invitation resent.')
+      }
+      loadSettingsData()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to resend invitation')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+
+  async function handleRevokeInvite(inviteId) {
+    if (!window.confirm('Revoke this pending invitation?')) return
+    setError('')
+    setSuccess('')
+    setBusy(true)
+    try {
+      const token = await getFreshToken()
+      if (!token) throw new Error('Authentication required')
+      await api(`/auth/invite/${inviteId}`, {
+        method: 'DELETE',
+        token,
+      })
+      setSuccess('Invitation revoked.')
+      loadSettingsData()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to revoke invitation')
+    } finally {
+      setBusy(false)
+    }
+  }
+
 
   async function handleRemoveUser(userId) {
     if (!window.confirm('Are you sure you want to remove this user? This will delete their Firebase authentication and company profile link.')) return
@@ -585,7 +697,8 @@ export default function Settings() {
 
             {/* 2. Company Profile Tab */}
             {activeTab === 'company' && isAdmin && (
-              <form onSubmit={handleSaveCompany} className="divide-y divide-[#E5E7EB]">
+              <div className="divide-y divide-[#E5E7EB]">
+                <form onSubmit={handleSaveCompany} className="divide-y divide-[#E5E7EB]">
                 <div className="p-6 space-y-6">
                   <h3 className="text-lg font-bold text-[#111827]">Company Details</h3>
                   
@@ -694,7 +807,31 @@ export default function Settings() {
                     {busy ? 'Saving...' : 'Save Company Settings'}
                   </button>
                 </div>
-              </form>
+                </form>
+
+                <div className="p-6 bg-red-50/40">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div>
+                      <h4 className="text-sm font-bold text-[#991B1B]">Danger Zone — Delete Company</h4>
+                      <p className="text-xs text-[#6B7280] mt-1">
+                        Permanently delete <span className="font-semibold text-[#111827]">{companyProfile.name || 'this company'}</span> and all associated data, including all users, accounts, invoices, bills, payments, contacts, and chat history. This action cannot be undone.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setDeleteCompanyConfirmText('')
+                        setShowDeleteCompanyModal(true)
+                      }}
+                      className="shrink-0 flex items-center gap-2 rounded-xl border border-red-300 bg-[#DC2626] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#B91C1C] disabled:opacity-60 transition-all cursor-pointer"
+                    >
+                      <HiOutlineTrash className="w-4 h-4 text-white" />
+                      Delete Company
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
 
             {/* 3. User Management Tab */}
@@ -796,6 +933,71 @@ export default function Settings() {
                   </table>
                 </div>
 
+                {/* Pending Invitations Section */}
+                {pendingInvites.length > 0 && (
+                  <div className="pt-4 border-t border-[#E5E7EB] space-y-3">
+                    <div>
+                      <h4 className="text-sm font-bold text-[#111827]">Pending Invitations</h4>
+                      <p className="text-xs text-[#6B7280]">Employees invited via email who have not yet set their password.</p>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-sm text-[#374151]">
+                        <thead>
+                          <tr className="border-b border-[#E5E7EB] text-[12px] font-bold uppercase text-[#6B7280]">
+                            <th className="pb-2.5 pr-4 font-semibold">Name</th>
+                            <th className="pb-2.5 pr-4 font-semibold">Email</th>
+                            <th className="pb-2.5 pr-4 font-semibold text-center">Role</th>
+                            <th className="pb-2.5 pr-4 font-semibold text-center">Status</th>
+                            <th className="pb-2.5 pr-4 font-semibold text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E7EB]">
+                          {pendingInvites.map(inv => (
+                            <tr key={inv.id} className="hover:bg-gray-50/50">
+                              <td className="py-3 pr-4 font-semibold text-[#111827]">{inv.name || '—'}</td>
+                              <td className="py-3 pr-4 text-[#4B5563]">{inv.email}</td>
+                              <td className="py-3 pr-4 text-center">
+                                <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold bg-gray-100 text-gray-800">
+                                  {inv.role}
+                                </span>
+                              </td>
+                              <td className="py-3 pr-4 text-center">
+                                <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ${
+                                  inv.status === 'EXPIRED'
+                                    ? 'bg-red-50 text-red-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}>
+                                  {inv.status}
+                                </span>
+                              </td>
+                              <td className="py-3 pr-4 text-right">
+                                <div className="flex items-center justify-end gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResendInvite(inv.id)}
+                                    disabled={busy}
+                                    className="text-xs font-bold text-[#0F766E] hover:underline cursor-pointer disabled:opacity-50"
+                                  >
+                                    Resend
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRevokeInvite(inv.id)}
+                                    disabled={busy}
+                                    className="text-xs font-bold text-[#B91C1C] hover:underline cursor-pointer disabled:opacity-50"
+                                  >
+                                    Revoke
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
                 {/* Invite Modal */}
                 {showInviteModal && (
                   <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#111827]/40 p-4 backdrop-blur-sm">
@@ -810,6 +1012,30 @@ export default function Settings() {
                         </button>
                       </div>
                       <form onSubmit={handleInviteUser} className="px-6 py-6 space-y-4">
+                        <div className="flex rounded-xl bg-[#F3F4F6] p-1 text-xs font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => setInviteMode('email')}
+                            className={`flex-1 rounded-lg py-2 transition-all cursor-pointer ${
+                              inviteMode === 'email'
+                                ? 'bg-white text-[#0F766E] shadow-sm'
+                                : 'text-[#6B7280] hover:text-[#111827]'
+                            }`}
+                          >
+                            Send Email Invite
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInviteMode('direct')}
+                            className={`flex-1 rounded-lg py-2 transition-all cursor-pointer ${
+                              inviteMode === 'direct'
+                                ? 'bg-white text-[#0F766E] shadow-sm'
+                                : 'text-[#6B7280] hover:text-[#111827]'
+                            }`}
+                          >
+                            Set Temporary Password
+                          </button>
+                        </div>
                         <label className="block text-[13px] font-bold text-[#374151]">
                           Full Name *
                           <input
@@ -830,17 +1056,19 @@ export default function Settings() {
                             className="mt-1 h-11 w-full rounded-xl border border-[#E5E7EB] px-3 focus:border-[#0F766E] focus:outline-none"
                           />
                         </label>
-                        <label className="block text-[13px] font-bold text-[#374151]">
-                          Temporary Password *
-                          <input
-                            type="password"
-                            value={inviteState.password}
-                            onChange={e => setInviteState({ ...inviteState, password: e.target.value })}
-                            required
-                            placeholder="At least 6 characters"
-                            className="mt-1 h-11 w-full rounded-xl border border-[#E5E7EB] px-3 focus:border-[#0F766E] focus:outline-none"
-                          />
-                        </label>
+                        {inviteMode === 'direct' && (
+                          <label className="block text-[13px] font-bold text-[#374151]">
+                            Temporary Password *
+                            <input
+                              type="password"
+                              value={inviteState.password}
+                              onChange={e => setInviteState({ ...inviteState, password: e.target.value })}
+                              required
+                              placeholder="At least 6 characters"
+                              className="mt-1 h-11 w-full rounded-xl border border-[#E5E7EB] px-3 focus:border-[#0F766E] focus:outline-none"
+                            />
+                          </label>
+                        )}
                         <div className="grid grid-cols-2 gap-4">
                           <label className="block text-[13px] font-bold text-[#374151]">
                             Phone
@@ -1076,6 +1304,65 @@ export default function Settings() {
           setSuppliers(prev => [...prev, newSupplier])
         }}
       />
+
+      {showDeleteCompanyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-[#E5E7EB] space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-100 text-[#DC2626]">
+                  <HiOutlineExclamationTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#111827]">Delete Company</h3>
+                  <p className="text-xs text-[#6B7280]">This action is permanent and irreversible.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeleteCompanyModal(false)}
+                className="text-[#6B7280] hover:text-[#111827] p-1 rounded cursor-pointer"
+              >
+                <HiOutlineXMark className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-sm text-[#374151]">
+              Deleting <span className="font-semibold text-[#111827]">{companyProfile.name}</span> will permanently remove all company users (including their login accounts), invitations, chart of accounts, customers, suppliers, invoices, bills, payments, journal entries, and AI chat threads.
+            </p>
+
+            <label className="block text-xs font-semibold text-[#374151]">
+              Type <span className="font-bold text-[#111827]">{companyProfile.name}</span> to confirm:
+              <input
+                type="text"
+                value={deleteCompanyConfirmText}
+                onChange={e => setDeleteCompanyConfirmText(e.target.value)}
+                placeholder={companyProfile.name}
+                className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-sm font-medium text-[#111827] focus:border-[#DC2626] focus:outline-none"
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowDeleteCompanyModal(false)}
+                className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-sm font-semibold text-[#374151] hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy || deleteCompanyConfirmText.trim() !== (companyProfile.name || '').trim()}
+                onClick={handleDeleteCompany}
+                className="rounded-xl bg-[#DC2626] px-4 py-2 text-sm font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {busy ? 'Deleting...' : 'Permanently Delete Company'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </DashboardLayout>
   )
 }

@@ -18,6 +18,7 @@ import Login from './pages/Login'
 import Register from './pages/Register'
 import RegisterCompany from './pages/RegisterCompany'
 import RegisterUser from './pages/RegisterUser'
+import AcceptInvite from './pages/AcceptInvite'
 import CustomerList from './pages/CustomerList'
 import CreateCustomer from './pages/CreateCustomer'
 import ChartOfAccounts from './pages/ChartOfAccounts'
@@ -67,6 +68,7 @@ export default function App() {
           <Route path="/register" element={<Register />} />
           <Route path="/register-company" element={<RegisterCompany />} />
           <Route path="/register-user" element={<RegisterUser />} />
+          <Route path="/accept-invite" element={<AcceptInvite />} />
           <Route path="/legacy-dashboard" element={<Dashboard />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

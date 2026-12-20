@@ -105,6 +105,47 @@ async def get_bill_details(bill_id: int) -> str:
     raise NotImplementedError("Must be called via tool_executor with injected credentials")
 
 
+@tool
+async def get_bills_by_supplier(supplier_name: str) -> str:
+    """Get all bills and pre-computed spending totals (total_billed, total_paid,
+    total_outstanding, bill_count) for a specific supplier by name (case-insensitive
+    substring match). Use this whenever the user asks how much was paid or spent
+    with a supplier, or asks to list bills from a specific supplier."""
+    raise NotImplementedError("Must be called via tool_executor with injected credentials")
+
+
+@tool
+async def get_supplier_spending_summary(
+    year: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> str:
+    """Get total spending (total_billed, total_paid, total_outstanding, bill_count)
+    aggregated per supplier and ranked from highest to lowest. Supports optional
+    filtering by year (e.g. 2026) or date range (start_date, end_date in YYYY-MM-DD)
+    for specific weeks, months, quarters, or custom periods. Use this to find which
+    supplier we spent the most with."""
+    raise NotImplementedError("Must be called via tool_executor with injected credentials")
+
+
+@tool
+async def get_invoices_by_customer(customer_name: str) -> str:
+    """Get all invoices and pre-computed billing totals (total_invoiced, total_paid,
+    total_outstanding, invoice_count) for a specific customer by name (case-insensitive
+    substring match). Use this whenever the user asks how much was billed to a customer,
+    whether a customer has paid, or how much a customer owes."""
+    raise NotImplementedError("Must be called via tool_executor with injected credentials")
+
+
+@tool
+async def get_monthly_revenue_summary(year: int) -> str:
+    """Get monthly sales/invoice revenue totals for a given year (e.g. 2026),
+    including the highest-revenue month and a chronological monthly breakdown.
+    Use this whenever the user asks for monthly revenue or which month had the
+    highest/lowest sales."""
+    raise NotImplementedError("Must be called via tool_executor with injected credentials")
+
+
 # ── Account / Chart of Accounts Tools ────────────────────────────────────────
 
 
@@ -128,9 +169,9 @@ async def get_profit_and_loss(start_date: str, end_date: str) -> str:
 
 
 @tool
-async def get_balance_sheet(as_of_date: str) -> str:
+async def get_balance_sheet(as_of_date: Optional[str] = None) -> str:
     """Get the Balance Sheet as of a specific date (YYYY-MM-DD).
-    Returns assets, liabilities, and equity balances."""
+    Defaults to today's date if omitted. Returns assets, liabilities, and equity balances."""
     raise NotImplementedError("Must be called via tool_executor with injected credentials")
 
 
@@ -248,6 +289,10 @@ EXPENSE_TOOLS = [
 RAG_TOOLS = [
     list_all_invoices,
     list_all_bills,
+    get_bills_by_supplier,
+    get_supplier_spending_summary,
+    get_invoices_by_customer,
+    get_monthly_revenue_summary,
     list_all_customers,
     list_all_suppliers,
     get_profit_and_loss,

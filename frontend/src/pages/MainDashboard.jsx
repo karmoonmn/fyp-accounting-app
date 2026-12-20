@@ -164,7 +164,7 @@ export default function MainDashboard() {
           ))}
         </div>
 
-        {/* AI Insights */}
+        {/* AI Insights (commented out)
         <div className="relative overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50 p-7">
           <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-emerald-200/30" />
           <div className="relative">
@@ -218,6 +218,7 @@ export default function MainDashboard() {
             </button>
           </div>
         </div>
+        */}
 
         {/* Quick Actions */}
         <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm">
@@ -243,7 +244,7 @@ export default function MainDashboard() {
         </div>
 
         {/* Chart + AI Assistant */}
-        <div className="grid grid-cols-[1.5fr_1fr] gap-6">
+        <div className="grid grid-cols-1 gap-6">
           <div className="rounded-2xl border border-[#E5E7EB] bg-white p-7 shadow-sm">
             <div className="flex items-center justify-between mb-6 gap-3">
               <h2 className="text-[#111827] text-[22px] font-bold">Profit & Loss Overview</h2>
@@ -294,6 +295,7 @@ export default function MainDashboard() {
             </div>
           </div>
 
+          {/* AI Accounting Assistant (commented out)
           <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm flex flex-col">
             <div className="flex items-center gap-2 mb-5">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white">
@@ -333,6 +335,7 @@ export default function MainDashboard() {
               </div>
             </div>
           </div>
+          */}
         </div>
       </div>
     </DashboardLayout>

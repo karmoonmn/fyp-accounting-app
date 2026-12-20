@@ -3,6 +3,9 @@ target/
 
 # Firebase Admin SDK (never commit)
 firebase-service-account.json
+.env
+.env.*
+!.env.example
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
