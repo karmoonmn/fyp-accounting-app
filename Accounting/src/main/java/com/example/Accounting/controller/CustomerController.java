@@ -2,6 +2,7 @@ package com.example.Accounting.controller;
 
 import com.example.Accounting.dto.CustomerReq;
 import com.example.Accounting.model.Customer;
+import com.example.Accounting.security.SecurityUtils;
 import com.example.Accounting.service.CustomerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -20,8 +21,8 @@ public class CustomerController {
     @PostMapping
     public ResponseEntity<Customer> createCustomer(
             @RequestBody CustomerReq req,
-            @RequestHeader("X-Company-Id") Long companyId) {
-        Customer created = customerService.createCustomer(req, companyId);
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        Customer created = customerService.createCustomer(req, SecurityUtils.resolveCompanyId(companyId));
         return new ResponseEntity<>(created, HttpStatus.CREATED);
     }
 
@@ -29,15 +30,15 @@ public class CustomerController {
     public ResponseEntity<Customer> updateCustomer(
             @PathVariable Long id,
             @RequestBody CustomerReq req,
-            @RequestHeader("X-Company-Id") Long companyId) {
-        Customer updated = customerService.updateCustomer(id, req, companyId);
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        Customer updated = customerService.updateCustomer(id, req, SecurityUtils.resolveCompanyId(companyId));
         return ResponseEntity.ok(updated);
     }
 
     @GetMapping
     public ResponseEntity<List<java.util.Map<String, Object>>> getAllCustomers(
-            @RequestHeader("X-Company-Id") Long companyId) {
-        List<java.util.Map<String, Object>> customers = customerService.getAllCustomers(companyId).stream().map(c -> {
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        List<java.util.Map<String, Object>> customers = customerService.getAllCustomers(SecurityUtils.resolveCompanyId(companyId)).stream().map(c -> {
             java.util.Map<String, Object> m = new java.util.HashMap<>();
             m.put("id", c.getId());
             m.put("name", c.getName());
@@ -53,16 +54,16 @@ public class CustomerController {
     @GetMapping("/{id}")
     public ResponseEntity<Customer> getCustomerById(
             @PathVariable Long id,
-            @RequestHeader("X-Company-Id") Long companyId) {
-        Customer customer = customerService.getCustomerById(id, companyId);
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        Customer customer = customerService.getCustomerById(id, SecurityUtils.resolveCompanyId(companyId));
         return ResponseEntity.ok(customer);
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteCustomer(
             @PathVariable Long id,
-            @RequestHeader("X-Company-Id") Long companyId) {
-        customerService.deleteCustomer(id, companyId);
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        customerService.deleteCustomer(id, SecurityUtils.resolveCompanyId(companyId));
         return ResponseEntity.noContent().build();
     }
 }

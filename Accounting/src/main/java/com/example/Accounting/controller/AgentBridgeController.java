@@ -51,7 +51,7 @@ public class AgentBridgeController {
     @PostMapping("/chat")
     public ResponseEntity<String> chat(
             @RequestParam("message") String message,
-            @RequestHeader("X-Company-Id") Long companyId,
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId,
             @RequestHeader("Authorization") String authHeader,
             @RequestParam(value = "thread_id", required = false) String threadId,
             @RequestParam(value = "file", required = false) MultipartFile file,
@@ -71,7 +71,7 @@ public class AgentBridgeController {
 
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
         body.add("message", message);
-        body.add("company_id", companyId.toString());
+        body.add("company_id", SecurityUtils.resolveCompanyId(companyId).toString());
         body.add("auth_token", token);
         body.add("thread_id", resolvedThreadId);
 

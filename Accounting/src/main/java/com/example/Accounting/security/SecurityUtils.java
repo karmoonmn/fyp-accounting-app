@@ -27,6 +27,10 @@ public final class SecurityUtils {
                 .orElseThrow(() -> new IllegalStateException("No company in security context"));
     }
 
+    public static Long resolveCompanyId(Long headerCompanyId) {
+        return headerCompanyId != null ? headerCompanyId : requireCompanyId();
+    }
+
     public static boolean hasRole(UserRole role) {
         return currentPrincipal().map(p -> p.getRole() == role).orElse(false);
     }

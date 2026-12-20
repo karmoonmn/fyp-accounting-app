@@ -3,6 +3,7 @@ package com.example.Accounting.controller;
 import com.example.Accounting.dto.BillReq;
 import com.example.Accounting.model.Bill;
 import com.example.Accounting.request.VoidRequest;
+import com.example.Accounting.security.SecurityUtils;
 import com.example.Accounting.service.BillService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -19,30 +20,30 @@ public class BillController {
 
     @PostMapping
     public ResponseEntity<Bill> createBill(
-            @RequestHeader("X-Company-Id") Long companyId,
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId,
             @RequestBody BillReq req) {
-        return ResponseEntity.ok(billService.createBill(req, companyId));
+        return ResponseEntity.ok(billService.createBill(req, SecurityUtils.resolveCompanyId(companyId)));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<Bill> updateBill(
             @PathVariable Long id,
-            @RequestHeader("X-Company-Id") Long companyId,
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId,
             @RequestBody BillReq req) {
-        return ResponseEntity.ok(billService.updateBill(id, req, companyId));
+        return ResponseEntity.ok(billService.updateBill(id, req, SecurityUtils.resolveCompanyId(companyId)));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<Bill> getBill(
             @PathVariable Long id,
-            @RequestHeader("X-Company-Id") Long companyId) {
-        return ResponseEntity.ok(billService.getBillById(id, companyId));
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        return ResponseEntity.ok(billService.getBillById(id, SecurityUtils.resolveCompanyId(companyId)));
     }
 
     @GetMapping
     public ResponseEntity<List<java.util.Map<String, Object>>> getAllBills(
-            @RequestHeader("X-Company-Id") Long companyId) {
-        List<java.util.Map<String, Object>> result = billService.getAllBills(companyId).stream().map(bill -> {
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        List<java.util.Map<String, Object>> result = billService.getAllBills(SecurityUtils.resolveCompanyId(companyId)).stream().map(bill -> {
             java.util.Map<String, Object> map = new java.util.HashMap<>();
             map.put("id", bill.getId());
             map.put("docNumber", bill.getDocNumber());
@@ -66,17 +67,17 @@ public class BillController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteBill(
             @PathVariable Long id,
-            @RequestHeader("X-Company-Id") Long companyId) {
-        billService.deleteBill(id, companyId);
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId) {
+        billService.deleteBill(id, SecurityUtils.resolveCompanyId(companyId));
         return ResponseEntity.ok().build();
     }
 
     @PostMapping("/{id}/void")
     public ResponseEntity<java.util.Map<String, Object>> voidBill(
             @PathVariable Long id,
-            @RequestHeader("X-Company-Id") Long companyId,
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId,
             @RequestBody(required = false) VoidRequest req) {
-        Bill bill = billService.voidBill(id, companyId, req != null ? req.getReason() : null);
+        Bill bill = billService.voidBill(id, SecurityUtils.resolveCompanyId(companyId), req != null ? req.getReason() : null);
         java.util.Map<String, Object> map = new java.util.HashMap<>();
         map.put("id", bill.getId());
         map.put("docNumber", bill.getDocNumber());
@@ -90,9 +91,9 @@ public class BillController {
 
     @PostMapping("/payment")
     public ResponseEntity<Void> receivePayment(
-            @RequestHeader("X-Company-Id") Long companyId,
+            @RequestHeader(value = "X-Company-Id", required = false) Long companyId,
             @RequestBody com.example.Accounting.request.PaymentReq req) {
-        billService.recordBillPayments(req, companyId);
+        billService.recordBillPayments(req, SecurityUtils.resolveCompanyId(companyId));
         return ResponseEntity.ok().build();
     }
 }
