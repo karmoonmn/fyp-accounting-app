@@ -17,6 +17,7 @@ import {
   HiOutlineFunnel,
 } from 'react-icons/hi2'
 import DashboardLayout from '../components/DashboardLayout'
+import VoidConfirmModal from '../components/VoidConfirmModal'
 
 function formatMoney(n) {
   return new Intl.NumberFormat('en-US', {
@@ -32,6 +33,7 @@ const STATUS_OPTIONS = [
   { key: 'partial', label: 'Partially Paid', color: 'bg-orange-50 text-orange-700' },
   { key: 'paid', label: 'Paid', color: 'bg-emerald-50 text-emerald-700' },
   { key: 'overdue', label: 'Overdue', color: 'bg-red-50 text-red-700' },
+  { key: 'voided', label: 'Voided', color: 'bg-gray-100 text-gray-600' },
 ]
 
 const SORT_OPTIONS = [
@@ -46,6 +48,14 @@ const SORT_OPTIONS = [
 ]
 
 function StatusBadge({ status }) {
+  if (status.kind === 'voided') {
+    return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-gray-200/90 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-gray-700 ring-1 ring-gray-300">
+        <HiOutlineXMark className="h-3.5 w-3.5" />
+          {status.label}
+      </span>
+    )
+  }
   if (status.kind === 'overdue') {
     return (
         <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 text-[12px] font-semibold text-red-700 ring-1 ring-red-100">
@@ -80,16 +90,21 @@ function StatusBadge({ status }) {
 export default function InvoiceList() {
   const navigate = useNavigate()
   const { me, meError, getFreshToken } = useAuth()
+  const isAdmin = me?.role === 'ADMIN' || me?.role === 'SUPER_ADMIN'
   const [selected, setSelected] = useState(() => new Set())
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [searchText, setSearchText] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
+  const [selectedStatuses, setSelectedStatuses] = useState(() => new Set())
+  const [showStatusMenu, setShowStatusMenu] = useState(false)
   const [sortBy, setSortBy] = useState('date-desc')
   const [showSortMenu, setShowSortMenu] = useState(false)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [voidTarget, setVoidTarget] = useState(null) // { mode: 'single', row } | { mode: 'batch', ids }
+  const [voidLoading, setVoidLoading] = useState(false)
+  const [voidError, setVoidError] = useState('')
 
   useEffect(() => {
     if (!me || meError) return
@@ -118,29 +133,64 @@ export default function InvoiceList() {
     }
   }, [me, meError, getFreshToken])
 
-  async function handleDelete(id) {
-    if (!window.confirm('Are you sure you want to delete this invoice?')) return
-    try {
-      const token = await getFreshToken()
-      if (!token) return
-      await api(`/invoice/${id}`, { method: 'DELETE', token })
-      setInvoices((prev) => prev.filter((inv) => inv.id.toString() !== id.toString()))
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not delete invoice')
-    }
+  function handleVoid(row) {
+    setVoidError('')
+    setVoidTarget({ mode: 'single', row })
   }
 
-  async function handleBatchDelete() {
+  function handleBatchVoid() {
     if (selected.size === 0) return
-    if (!window.confirm(`Delete ${selected.size} selected invoice${selected.size > 1 ? 's' : ''}?`)) return
+    setVoidError('')
+    setVoidTarget({ mode: 'batch', ids: Array.from(selected) })
+  }
+
+  async function confirmVoid(reason) {
+    if (!voidTarget) return
+    setVoidLoading(true)
+    setVoidError('')
     try {
       const token = await getFreshToken()
       if (!token) return
-      await Promise.all(Array.from(selected).map(id => api(`/invoice/${id}`, { method: 'DELETE', token })))
-      setInvoices(prev => prev.filter(inv => !selected.has(inv.id.toString())))
-      setSelected(new Set())
+
+      if (voidTarget.mode === 'single') {
+        const { row } = voidTarget
+        const res = await api(`/invoice/${row.id}/void`, {
+          method: 'POST',
+          token,
+          body: { reason },
+        })
+        if (isAdmin) {
+          setInvoices((prev) =>
+            prev.map((inv) =>
+              inv.id.toString() === row.id.toString()
+                ? { ...inv, status: 'VOIDED', balance: 0, voidReason: res?.voidReason ?? reason, voidedAt: res?.voidedAt }
+                : inv
+            )
+          )
+        } else {
+          setInvoices((prev) => prev.filter((inv) => inv.id.toString() !== row.id.toString()))
+        }
+      } else {
+        const { ids } = voidTarget
+        await Promise.all(
+          ids.map((id) => api(`/invoice/${id}/void`, { method: 'POST', token, body: { reason } }))
+        )
+        if (isAdmin) {
+          setInvoices((prev) =>
+            prev.map((inv) =>
+              ids.includes(inv.id.toString()) ? { ...inv, status: 'VOIDED', balance: 0, voidReason: reason } : inv
+            )
+          )
+        } else {
+          setInvoices((prev) => prev.filter((inv) => !ids.includes(inv.id.toString())))
+        }
+        setSelected(new Set())
+      }
+      setVoidTarget(null)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not delete invoices')
+      setVoidError(err instanceof Error ? err.message : 'Could not void invoice(s)')
+    } finally {
+      setVoidLoading(false)
     }
   }
 
@@ -163,11 +213,14 @@ export default function InvoiceList() {
       const data = await api('/invoice', { token })
       setInvoices(data || [])
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not record payment')
+      setError(err instanceof Error ? err.message : 'Could not record payment')
     }
   }
 
   function getInvoiceStatus(inv) {
+    if (inv.status === 'VOIDED') {
+      return { kind: 'voided', label: 'Voided' }
+    }
     const balance = Number.parseFloat(inv.balance) || 0
     const total = Number.parseFloat(inv.totalAmt) || 0
     if (balance <= 0 && total > 0) {
@@ -186,18 +239,25 @@ export default function InvoiceList() {
     return { kind: 'open', label: 'Open' }
   }
 
-  const rows = useMemo(() => invoices.map((inv) => ({
-    id: inv.id.toString(),
-    date: inv.txnDate || '—',
-    type: 'Invoice',
-    no: inv.docNumber || '—',
-    customer: inv.customer ? inv.customer.name : '—',
-    memo: inv.shipAddr || '',
-    amount: Number.parseFloat(inv.totalAmt) || 0,
-    balance: Number.parseFloat(inv.balance) || 0,
-    status: getInvoiceStatus(inv),
-    dueDate: inv.dueDate || '',
-  })), [invoices])
+  const rows = useMemo(() => invoices.map((inv) => {
+    const status = getInvoiceStatus(inv)
+    const isUnpaid = status.kind !== 'closed' && status.kind !== 'due' && status.kind !== 'voided'
+    const canVoid = status.kind !== 'voided' && (isAdmin || (inv.createdByUserId != null && inv.createdByUserId === me?.userId && isUnpaid))
+    return {
+      id: inv.id.toString(),
+      date: inv.txnDate || '—',
+      type: 'Invoice',
+      no: inv.docNumber || '—',
+      customer: inv.customer ? inv.customer.name : '—',
+      memo: inv.shipAddr || '',
+      amount: Number.parseFloat(inv.totalAmt) || 0,
+      balance: Number.parseFloat(inv.balance) || 0,
+      status,
+      dueDate: inv.dueDate || '',
+      voidReason: inv.voidReason || '',
+      canVoid,
+    }
+  }), [invoices, isAdmin, me?.userId])
 
   const filteredAndSorted = useMemo(() => {
     let result = [...rows]
@@ -212,14 +272,17 @@ export default function InvoiceList() {
       )
     }
 
-    if (statusFilter !== 'all') {
+    if (selectedStatuses.size > 0) {
       const statusMap = {
         open: 'open',
         partial: 'due',
         paid: 'closed',
         overdue: 'overdue',
+        voided: 'voided',
       }
-      result = result.filter((row) => row.status.kind === statusMap[statusFilter])
+      result = result.filter((row) =>
+        Array.from(selectedStatuses).some((k) => row.status.kind === statusMap[k])
+      )
     }
 
     if (dateFrom) {
@@ -252,20 +315,37 @@ export default function InvoiceList() {
     })
 
     return result
-  }, [rows, searchText, statusFilter, sortBy, dateFrom, dateTo])
+  }, [rows, searchText, selectedStatuses, sortBy, dateFrom, dateTo])
 
   const stats = useMemo(() => {
-    const total = rows.length
-    const totalAmount = rows.reduce((s, r) => s + r.amount, 0)
-    const paid = rows.filter((r) => r.status.kind === 'closed').length
+    const active = rows.filter((r) => r.status.kind !== 'voided')
+    const total = active.length
+    const totalAmount = active.reduce((s, r) => s + r.amount, 0)
+    const paid = active.filter((r) => r.status.kind === 'closed').length
     const overdue = rows.filter((r) => r.status.kind === 'overdue').length
     const overdueAmt = rows.filter((r) => r.status.kind === 'overdue').reduce((s, r) => s + r.balance, 0)
     return { total, totalAmount, paid, overdue, overdueAmt }
   }, [rows])
 
-  const filteredTotal = filteredAndSorted.reduce((s, r) => s + r.amount, 0)
+  const filteredTotal = filteredAndSorted
+    .filter((r) => r.status.kind !== 'voided')
+    .reduce((s, r) => s + r.amount, 0)
+  const hasVoidedInFiltered = filteredAndSorted.some((r) => r.status.kind === 'voided')
+
+  const selectableRows = useMemo(
+    () => filteredAndSorted.filter((r) => r.status.kind !== 'voided'),
+    [filteredAndSorted]
+  )
+  const selectedRows = useMemo(
+    () => rows.filter((r) => selected.has(r.id)),
+    [rows, selected]
+  )
+  const canPaySelected = selectedRows.length > 0 && selectedRows.every((r) => r.status.kind !== 'closed' && r.status.kind !== 'voided')
+  const canVoidSelected = selectedRows.length > 0 && selectedRows.every((r) => r.canVoid)
 
   function toggleRow(id) {
+    const target = rows.find((r) => r.id === id)
+    if (target?.status.kind === 'voided') return
     setSelected((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
@@ -275,19 +355,43 @@ export default function InvoiceList() {
   }
 
   function toggleAll() {
-    if (selected.size === filteredAndSorted.length) setSelected(new Set())
-    else setSelected(new Set(filteredAndSorted.map((r) => r.id)))
+    if (selectableRows.length > 0 && selectableRows.every((r) => selected.has(r.id))) {
+      setSelected(new Set())
+    } else {
+      setSelected(new Set(selectableRows.map((r) => r.id)))
+    }
+  }
+
+  function toggleStatusKey(key) {
+    if (key === 'all') {
+      setSelectedStatuses(new Set())
+      return
+    }
+    setSelectedStatuses((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  function selectSingleStatus(key) {
+    if (key === 'all') {
+      setSelectedStatuses(new Set())
+    } else {
+      setSelectedStatuses(new Set([key]))
+    }
   }
 
   function clearFilters() {
     setSearchText('')
-    setStatusFilter('all')
+    setSelectedStatuses(new Set())
     setSortBy('date-desc')
     setDateFrom('')
     setDateTo('')
   }
 
-  const hasActiveFilters = searchText || statusFilter !== 'all' || dateFrom || dateTo
+  const hasActiveFilters = searchText || selectedStatuses.size > 0 || dateFrom || dateTo
 
   return (
       <DashboardLayout activeNav="invoices">
@@ -404,14 +508,77 @@ export default function InvoiceList() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <HiOutlineFunnel className="h-4 w-4 text-[#9CA3AF]" />
-                  {STATUS_OPTIONS.map((opt) => (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowStatusMenu((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                        selectedStatuses.size > 0
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                          : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F3F4F6]'
+                      }`}
+                      title="Choose multiple statuses to display"
+                    >
+                      <HiOutlineFunnel className="h-3.5 w-3.5" />
+                      Filter
+                      {selectedStatuses.size > 0 && (
+                        <span className="ml-0.5 rounded-full bg-emerald-600 px-1.5 py-0.2 text-[10px] text-white">
+                          {selectedStatuses.size}
+                        </span>
+                      )}
+                    </button>
+                    {showStatusMenu && (
+                      <div className="absolute left-0 top-10 z-50 w-56 rounded-xl border border-[#E5E7EB] bg-white p-2 shadow-xl">
+                        <div className="mb-1.5 flex items-center justify-between px-2 py-1">
+                          <span className="text-[11px] font-bold uppercase tracking-wide text-[#6B7280]">
+                            Show Statuses
+                          </span>
+                          {selectedStatuses.size > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedStatuses(new Set())}
+                              className="text-[11px] font-semibold text-emerald-600 hover:underline"
+                            >
+                              Show All
+                            </button>
+                          )}
+                        </div>
+                        {STATUS_OPTIONS.filter((o) => o.key !== 'all' && (isAdmin || o.key !== 'voided')).map((opt) => (
+                          <label
+                            key={opt.key}
+                            className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-[#374151] hover:bg-[#F9FAFB]"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedStatuses.has(opt.key)}
+                              onChange={() => toggleStatusKey(opt.key)}
+                              className="h-4 w-4 rounded border-[#D1D5DB] accent-emerald-600"
+                            />
+                            <span>{opt.label}</span>
+                          </label>
+                        ))}
+                        <div className="mt-1.5 border-t border-[#F3F4F6] pt-1.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setShowStatusMenu(false)}
+                            className="rounded-lg bg-emerald-600 px-3 py-1 text-[12px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {STATUS_OPTIONS.filter((opt) => isAdmin || opt.key !== 'voided').map((opt) => {
+                    const isSelected = opt.key === 'all' ? selectedStatuses.size === 0 : selectedStatuses.has(opt.key)
+                    return (
                       <button
                           key={opt.key}
                           type="button"
-                          onClick={() => setStatusFilter(opt.key)}
+                          onClick={() => selectSingleStatus(opt.key)}
                           className={`rounded-full px-4 py-1.5 text-[12px] font-semibold transition-all ${
-                              statusFilter === opt.key
+                              isSelected
                                   ? 'bg-emerald-600 text-white shadow-sm'
                                   : 'bg-[#F3F4F6] text-[#6B7280] hover:bg-[#E5E7EB]'
                           }`}
@@ -420,13 +587,14 @@ export default function InvoiceList() {
                         {opt.key !== 'all' && (
                             <span className="ml-1.5 opacity-70">
                         {rows.filter((r) => {
-                          const statusMap = { open: 'open', partial: 'due', paid: 'closed', overdue: 'overdue' }
+                          const statusMap = { open: 'open', partial: 'due', paid: 'closed', overdue: 'overdue', voided: 'voided' }
                           return r.status.kind === statusMap[opt.key]
                         }).length}
                       </span>
                         )}
                       </button>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             </div>
@@ -438,8 +606,9 @@ export default function InvoiceList() {
                   <th className="w-10 py-3 pl-5 pr-2">
                     <input
                         type="checkbox"
-                        className="h-4 w-4 rounded border border-[#D1D5DB] bg-white accent-emerald-600 focus:ring-2 focus:ring-emerald-600/30"
-                        checked={selected.size === filteredAndSorted.length && filteredAndSorted.length > 0}
+                        className="h-4 w-4 rounded border border-[#D1D5DB] bg-white accent-emerald-600 focus:ring-2 focus:ring-emerald-600/30 disabled:cursor-not-allowed disabled:opacity-40"
+                        disabled={selectableRows.length === 0}
+                        checked={selectableRows.length > 0 && selectableRows.every((r) => selected.has(r.id))}
                         onChange={toggleAll}
                     />
                   </th>
@@ -493,28 +662,33 @@ export default function InvoiceList() {
                       </td>
                     </tr>
                 ) : (
-                    filteredAndSorted.map((row, i) => (
+                    filteredAndSorted.map((row, i) => {
+                      const isVoided = row.status.kind === 'voided'
+                      return (
                         <tr
                             key={row.id}
-                            className={`border-b border-[#F3F4F6] transition-colors hover:bg-emerald-50/30 ${
-                                selected.has(row.id) ? 'bg-emerald-50/50' : i % 2 === 1 ? 'bg-[#FAFAFA]' : 'bg-white'
+                            className={`border-b border-[#F3F4F6] transition-colors ${
+                                isVoided
+                                    ? 'bg-gray-100/75 text-[#9CA3AF]'
+                                    : `hover:bg-emerald-50/30 ${selected.has(row.id) ? 'bg-emerald-50/50' : i % 2 === 1 ? 'bg-[#FAFAFA]' : 'bg-white'}`
                             }`}
                         >
                           <td className="py-3.5 pl-5 pr-2 align-middle">
                             <input
                                 type="checkbox"
-                                className="h-4 w-4 rounded border border-[#D1D5DB] bg-white accent-emerald-600 focus:ring-2 focus:ring-emerald-600/30"
-                                checked={selected.has(row.id)}
+                                disabled={isVoided}
+                                className="h-4 w-4 rounded border border-[#D1D5DB] bg-white accent-emerald-600 focus:ring-2 focus:ring-emerald-600/30 disabled:cursor-not-allowed disabled:opacity-40"
+                                checked={!isVoided && selected.has(row.id)}
                                 onChange={() => toggleRow(row.id)}
                             />
                           </td>
-                          <td className="py-3.5 pr-4 align-middle font-medium text-[#111827]">{row.date}</td>
+                          <td className={`py-3.5 pr-4 align-middle font-medium ${isVoided ? 'text-[#9CA3AF]' : 'text-[#111827]'}`}>{row.date}</td>
                           <td className="py-3.5 pr-4 align-middle">
-                            <span className="font-bold text-emerald-700">{row.no}</span>
+                            <span className={`font-bold ${isVoided ? 'line-through text-[#9CA3AF]' : 'text-emerald-700'}`}>{row.no}</span>
                           </td>
-                          <td className="py-3.5 pr-4 align-middle font-medium text-[#111827]">{row.customer}</td>
+                          <td className={`py-3.5 pr-4 align-middle font-medium ${isVoided ? 'line-through text-[#9CA3AF]' : 'text-[#111827]'}`}>{row.customer}</td>
                           <td className="py-3.5 pr-4 align-middle text-[#6B7280]">{row.dueDate || '—'}</td>
-                          <td className="py-3.5 pr-4 align-middle text-right font-semibold tabular-nums text-[#111827]">
+                          <td className={`py-3.5 pr-4 align-middle text-right font-semibold tabular-nums ${isVoided ? 'line-through text-[#9CA3AF]' : 'text-[#111827]'}`}>
                             {formatMoney(row.amount)}
                           </td>
                           <td className="py-3.5 pr-4 align-middle">
@@ -522,33 +696,44 @@ export default function InvoiceList() {
                           </td>
                           <td className="py-3.5 pr-5 align-middle">
                             <div className="flex items-center gap-2">
-                              <button
-                                  type="button"
-                                  onClick={() => navigate(`/invoice/edit/${row.id}`)}
-                                  className="rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-50"
-                              >
-                                Edit
-                              </button>
-                              {row.status.kind !== 'closed' && (
+                              {row.status.kind !== 'voided' ? (
+                                <>
                                   <button
                                       type="button"
-                                      onClick={() => navigate('/invoice/payment', { state: { invoiceIds: [row.id.toString()] } })}
-                                      className="rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-blue-600 transition-colors hover:bg-blue-50"
+                                      onClick={() => navigate(`/invoice/edit/${row.id}`)}
+                                      className="rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-50"
                                   >
-                                    Receive Payment
+                                    Edit
                                   </button>
+                                  {row.status.kind !== 'closed' && (
+                                      <button
+                                          type="button"
+                                          onClick={() => navigate('/invoice/payment', { state: { invoiceIds: [row.id.toString()] } })}
+                                          className="rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-blue-600 transition-colors hover:bg-blue-50"
+                                      >
+                                        Receive Payment
+                                      </button>
+                                  )}
+                                  <button
+                                      type="button"
+                                      disabled={!row.canVoid}
+                                      title={row.canVoid ? 'Void invoice' : "Only Admin can void paid or other users' invoices"}
+                                      onClick={() => handleVoid(row)}
+                                      className="rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-red-500 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    Void
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-[12px] text-[#9CA3AF]" title={row.voidReason || 'Voided'}>
+                                  {row.voidReason ? `Reason: ${row.voidReason}` : 'Voided'}
+                                </span>
                               )}
-                              <button
-                                  type="button"
-                                  onClick={() => handleDelete(row.id)}
-                                  className="rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-red-500 transition-colors hover:bg-red-50"
-                              >
-                                Delete
-                              </button>
                             </div>
                           </td>
                         </tr>
-                    ))
+                      )
+                    })
                 )}
                 </tbody>
                 {filteredAndSorted.length > 0 && (
@@ -559,6 +744,9 @@ export default function InvoiceList() {
                       </td>
                       <td className="py-3.5 pr-4 text-right text-[14px] font-bold tabular-nums text-[#111827]">
                         {formatMoney(filteredTotal)}
+                        {hasVoidedInFiltered && (
+                          <span className="ml-1.5 text-[11px] font-medium text-[#9CA3AF]">(excl. voided)</span>
+                        )}
                       </td>
                       <td colSpan={2} />
                     </tr>
@@ -574,25 +762,51 @@ export default function InvoiceList() {
               {selected.size > 0 && (
                 <div className="flex items-center gap-3">
                   <span className="font-semibold text-emerald-600">{selected.size} selected</span>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/invoice/payment', { state: { invoiceIds: Array.from(selected) } })}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-emerald-700"
-                  >
-                    Receive Payment
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBatchDelete}
-                    className="rounded-lg bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-600 hover:bg-red-100"
-                  >
-                    Delete
-                  </button>
+                  {canPaySelected && (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/invoice/payment', { state: { invoiceIds: Array.from(selected) } })}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Receive Payment
+                    </button>
+                  )}
+                  {canVoidSelected && (
+                    <button
+                      type="button"
+                      onClick={handleBatchVoid}
+                      className="rounded-lg bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-600 hover:bg-red-100"
+                    >
+                      Void
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           </div>
         </div>
+        <VoidConfirmModal
+          isOpen={Boolean(voidTarget)}
+          onClose={() => !voidLoading && setVoidTarget(null)}
+          onConfirm={confirmVoid}
+          loading={voidLoading}
+          error={voidError}
+          title={
+            voidTarget?.mode === 'single'
+              ? `Void Invoice #${voidTarget.row.no}`
+              : `Void ${voidTarget?.ids?.length || 0} Selected Invoice${(voidTarget?.ids?.length || 0) > 1 ? 's' : ''}`
+          }
+          subtitle={
+            voidTarget?.mode === 'single'
+              ? `${voidTarget.row.customer} · ${formatMoney(voidTarget.row.amount)}`
+              : 'All selected invoices will be voided'
+          }
+          hasPayments={
+            voidTarget?.mode === 'single'
+              ? voidTarget.row.status.kind === 'closed' || voidTarget.row.status.kind === 'due'
+              : selectedRows.some((r) => r.status.kind === 'closed' || r.status.kind === 'due')
+          }
+        />
       </DashboardLayout>
   )
 }

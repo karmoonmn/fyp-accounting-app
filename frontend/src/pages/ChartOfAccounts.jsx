@@ -137,7 +137,7 @@ export default function ChartOfAccounts() {
       await api(`/account/${id}`, { method: 'DELETE', token: idToken })
       fetchData()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete account')
+      setError(err instanceof Error ? err.message : 'Failed to delete account')
     }
   }
 

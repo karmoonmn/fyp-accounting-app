@@ -53,7 +53,7 @@ export default function CustomerList() {
       await api(`/customer/${id}`, { method: 'DELETE', token })
       setCustomers((prev) => prev.filter((c) => c.id.toString() !== id.toString()))
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not delete customer')
+      setError(err instanceof Error ? err.message : 'Could not delete customer')
     }
   }
 

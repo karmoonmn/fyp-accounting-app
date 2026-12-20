@@ -307,31 +307,31 @@ function LeftPanel() {
           Manage invoices, track expenses, and get real-time AI insights — all in one intelligent workspace.
         </p>
 
-        <div className="animate-fadeup delay-4" style={{ display: 'flex', gap: 28 }}>
-          {[
-            { num: '24/7', label: 'AI assistance' },
-            { num: '99%', label: 'Uptime guarantee' },
-            { num: '3×', label: 'Faster bookkeeping' },
-          ].map((s, i) => (
-            <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
-              {i > 0 && <div style={{ width: 1, height: 36, background: C.border }} />}
-              <div>
-                <div
-                  style={{
-                    fontFamily: "'Sora', sans-serif",
-                    fontSize: 22,
-                    fontWeight: 700,
-                    color: C.text,
-                    letterSpacing: -0.5,
-                  }}
-                >
-                  {s.num}
-                </div>
-                <div style={{ fontSize: 11.5, color: C.muted, fontWeight: 400, marginTop: 2 }}>{s.label}</div>
-              </div>
-            </div>
-          ))}
-        </div>
+        {/*<div className="animate-fadeup delay-4" style={{ display: 'flex', gap: 28 }}>*/}
+        {/*  {[*/}
+        {/*    { num: '24/7', label: 'AI assistance' },*/}
+        {/*    { num: '99%', label: 'Uptime guarantee' },*/}
+        {/*    { num: '3×', label: 'Faster bookkeeping' },*/}
+        {/*  ].map((s, i) => (*/}
+        {/*    <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 28 }}>*/}
+        {/*      {i > 0 && <div style={{ width: 1, height: 36, background: C.border }} />}*/}
+        {/*      <div>*/}
+        {/*        <div*/}
+        {/*          style={{*/}
+        {/*            fontFamily: "'Sora', sans-serif",*/}
+        {/*            fontSize: 22,*/}
+        {/*            fontWeight: 700,*/}
+        {/*            color: C.text,*/}
+        {/*            letterSpacing: -0.5,*/}
+        {/*          }}*/}
+        {/*        >*/}
+        {/*          {s.num}*/}
+        {/*        </div>*/}
+        {/*        <div style={{ fontSize: 11.5, color: C.muted, fontWeight: 400, marginTop: 2 }}>{s.label}</div>*/}
+        {/*      </div>*/}
+        {/*    </div>*/}
+        {/*  ))}*/}
+        {/*</div>*/}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>

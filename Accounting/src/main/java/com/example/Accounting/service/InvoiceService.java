@@ -21,5 +21,7 @@ public interface InvoiceService {
 
     void deleteInvoice(Long id);
 
+    Invoice voidInvoice(Long id, String reason);
+
     void recordPayments(PaymentReq req);
 }

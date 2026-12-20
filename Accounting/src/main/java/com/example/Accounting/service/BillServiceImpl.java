@@ -9,10 +9,13 @@ import com.example.Accounting.repo.*;
 import com.example.Accounting.request.AccountReq;
 import com.example.Accounting.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -52,8 +55,9 @@ public class BillServiceImpl implements BillService {
         bill.setDocNumber(docNumber);
         bill.setTxnDate(req.getTxnDate());
         bill.setDueDate(req.getDueDate());
-                bill.setStatus(TransactionStatus.UNPAID);
+        bill.setStatus(TransactionStatus.UNPAID);
         bill.setCompany(company);
+        bill.setCreatedByUserId(SecurityUtils.currentUserId().orElse(null));
 
         if (req.getSupplierId() != null) {
             Supplier supplier = supplierRepo.findByIdAndCompanyId(req.getSupplierId(), companyId)
@@ -153,7 +157,11 @@ public class BillServiceImpl implements BillService {
     @Transactional
     public Bill updateBill(Long id, BillReq req, Long companyId) {
         Bill bill = billRepo.findByIdAndCompanyId(id, companyId)
-                .orElseThrow(() -> new RuntimeException("Bill not found"));
+                .orElseThrow(() -> new AccountingException(ErrorCode.BILL_NOT_FOUND));
+
+        if (bill.getStatus() == TransactionStatus.VOIDED) {
+            throw new AccountingException(ErrorCode.DOCUMENT_VOIDED_IMMUTABLE);
+        }
 
         if (bill.getPayments() != null && !bill.getPayments().isEmpty()) {
             throw new RuntimeException("Cannot update a bill that has payments allocated to it.");
@@ -279,8 +287,12 @@ public class BillServiceImpl implements BillService {
 
     @Override
     public Bill getBillById(Long id, Long companyId) {
-        return billRepo.findByIdAndCompanyId(id, companyId)
-                .orElseThrow(() -> new RuntimeException("Bill not found"));
+        Bill bill = billRepo.findByIdAndCompanyId(id, companyId)
+                .orElseThrow(() -> new AccountingException(ErrorCode.BILL_NOT_FOUND));
+        if (SecurityUtils.isStaff() && bill.getStatus() == TransactionStatus.VOIDED) {
+            throw new AccessDeniedException("Only Admin can view voided bills.");
+        }
+        return bill;
     }
 
     @Override
@@ -288,15 +300,21 @@ public class BillServiceImpl implements BillService {
         List<Bill> bills = billRepo.findAllByCompanyId(companyId);
         java.time.LocalDate today = java.time.LocalDate.now();
         for (Bill bill : bills) {
-            // Dynamically mark as OVERDUE if past due date and not fully paid
+            // Dynamically mark as OVERDUE if past due date and not fully paid or voided
             if (bill.getDueDate() != null
                     && bill.getDueDate().isBefore(today)
                     && bill.getStatus() != TransactionStatus.PAID
+                    && bill.getStatus() != TransactionStatus.VOIDED
                     && bill.getBalance() != null
                     && bill.getBalance().compareTo(BigDecimal.ZERO) > 0) {
                 bill.setStatus(TransactionStatus.OVERDUE);
                 billRepo.save(bill);
             }
+        }
+        if (SecurityUtils.isStaff()) {
+            return bills.stream()
+                    .filter(b -> b.getStatus() != TransactionStatus.VOIDED)
+                    .toList();
         }
         return bills;
     }
@@ -305,7 +323,11 @@ public class BillServiceImpl implements BillService {
     @Transactional
     public void deleteBill(Long id, Long companyId) {
         Bill bill = billRepo.findByIdAndCompanyId(id, companyId)
-                .orElseThrow(() -> new RuntimeException("Bill not found"));
+                .orElseThrow(() -> new AccountingException(ErrorCode.BILL_NOT_FOUND));
+
+        if (bill.getStatus() == TransactionStatus.VOIDED) {
+            throw new AccountingException(ErrorCode.DOCUMENT_VOIDED_IMMUTABLE);
+        }
                 
         if (bill.getPayments() != null && !bill.getPayments().isEmpty()) {
             throw new RuntimeException("Cannot delete a bill that has payments allocated to it.");
@@ -314,6 +336,111 @@ public class BillServiceImpl implements BillService {
         deleteMatchingBillJournalEntry("JE-BILL-" + bill.getDocNumber(), companyId, bill.getTotalAmt());
 
         billRepo.delete(bill);
+    }
+
+    @Override
+    @Transactional
+    public Bill voidBill(Long id, Long companyId, String reason) {
+        Bill bill = billRepo.findByIdAndCompanyId(id, companyId)
+                .orElseThrow(() -> new AccountingException(ErrorCode.BILL_NOT_FOUND));
+
+        if (bill.getStatus() == TransactionStatus.VOIDED) {
+            throw new AccountingException(ErrorCode.DOCUMENT_ALREADY_VOIDED);
+        }
+
+        Long currentUserId = SecurityUtils.currentUserId().orElse(null);
+        boolean hasPayments = bill.getStatus() == TransactionStatus.PAID
+                || bill.getStatus() == TransactionStatus.PARTIALLY_PAID
+                || (bill.getPayments() != null && !bill.getPayments().isEmpty());
+
+        if (!SecurityUtils.isAdmin()) {
+            if (bill.getCreatedByUserId() == null || !bill.getCreatedByUserId().equals(currentUserId)) {
+                throw new AccessDeniedException("Staff can only void bills they created.");
+            }
+            if (hasPayments) {
+                throw new AccessDeniedException("Only Admin can void bills that have payments.");
+            }
+        }
+
+        Account apAccount = accountRepo.findByNameAndCompanyId("Accounts Payable", companyId)
+                .orElseThrow(() -> new AccountingException(ErrorCode.ACCOUNT_NOT_FOUND, "Accounts Payable account not found"));
+
+        // Admin cascade-voids any allocated payments
+        if (bill.getPayments() != null && !bill.getPayments().isEmpty()) {
+            for (PaymentAllocation alloc : List.copyOf(bill.getPayments())) {
+                Payment payment = alloc.getPayment();
+                BigDecimal allocAmt = alloc.getAmount() != null ? alloc.getAmount() : BigDecimal.ZERO;
+                if (payment != null && allocAmt.compareTo(BigDecimal.ZERO) > 0) {
+                    String bankName = payment.getDepositTo() != null ? payment.getDepositTo() : "Bank";
+                    Account bankAccount = accountRepo.findByNameAndCompanyId(bankName, companyId)
+                            .orElseThrow(() -> new AccountingException(ErrorCode.ACCOUNT_NOT_FOUND, "Bank account not found: " + bankName));
+
+                    // Reverse bill payment (original was Debit AP, Credit Bank)
+                    JournalLine revDebit = journalEntryService.createJournalLine(bankAccount, true, allocAmt, 1, "Void Payment for Bill " + bill.getDocNumber());
+                    JournalLine revCredit = journalEntryService.createJournalLine(apAccount, false, allocAmt, 2, "Void Payment for Bill " + bill.getDocNumber());
+                    String payRef = payment.getDocNumber() != null ? payment.getDocNumber() : String.valueOf(payment.getId());
+                    JournalEntry revPayJe = JournalEntry.builder()
+                            .company(bill.getCompany())
+                            .lines(List.of(revDebit, revCredit))
+                            .docNumber("VOID-JE-PAY-" + payRef)
+                            .txnDate(LocalDate.now())
+                            .totalDebit(allocAmt)
+                            .totalCredit(allocAmt)
+                            .build();
+                    journalEntryService.saveJournalEntry(revPayJe);
+                    revDebit.setJournalEntry(revPayJe);
+                    revCredit.setJournalEntry(revPayJe);
+                    journalEntryLineRepo.saveAll(List.of(revDebit, revCredit));
+
+                    BigDecimal remainingPay = (payment.getTotalAmount() != null ? payment.getTotalAmount() : BigDecimal.ZERO).subtract(allocAmt);
+                    payment.setTotalAmount(remainingPay.max(BigDecimal.ZERO));
+                    if (payment.getTotalAmount().compareTo(BigDecimal.ZERO) == 0) {
+                        payment.setVoidedByUserId(currentUserId);
+                        payment.setVoidedAt(LocalDateTime.now());
+                        payment.setVoidReason("Cascade voided from Bill " + bill.getDocNumber());
+                    }
+                    if (payment.getAllocations() != null) {
+                        payment.getAllocations().remove(alloc);
+                    }
+                    paymentRepo.save(payment);
+                }
+                paymentAllocationRepo.delete(alloc);
+            }
+            bill.getPayments().clear();
+        }
+
+        BigDecimal totalAmt = bill.getTotalAmt() != null ? bill.getTotalAmt() : BigDecimal.ZERO;
+        if (totalAmt.compareTo(BigDecimal.ZERO) > 0 && bill.getLines() != null && !bill.getLines().isEmpty()) {
+            List<JournalLine> revLines = new ArrayList<>();
+            int lineNumber = 1;
+            revLines.add(journalEntryService.createJournalLine(apAccount, true, totalAmt, lineNumber++, "Void Bill " + bill.getDocNumber()));
+            for (Line billLine : bill.getLines()) {
+                if (billLine.getAccount() != null && billLine.getAmount() != null && billLine.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    revLines.add(journalEntryService.createJournalLine(billLine.getAccount(), false, billLine.getAmount(), lineNumber++, "Void Bill " + bill.getDocNumber()));
+                }
+            }
+            JournalEntry reversingJe = JournalEntry.builder()
+                    .company(bill.getCompany())
+                    .lines(revLines)
+                    .docNumber("VOID-JE-BILL-" + bill.getDocNumber())
+                    .txnDate(LocalDate.now())
+                    .totalDebit(totalAmt)
+                    .totalCredit(totalAmt)
+                    .build();
+            journalEntryService.saveJournalEntry(reversingJe);
+            for (JournalLine jl : revLines) {
+                jl.setJournalEntry(reversingJe);
+            }
+            journalEntryLineRepo.saveAll(revLines);
+        }
+
+        bill.setStatus(TransactionStatus.VOIDED);
+        bill.setBalance(BigDecimal.ZERO);
+        bill.setVoidedByUserId(currentUserId);
+        bill.setVoidedAt(LocalDateTime.now());
+        bill.setVoidReason(reason != null && !reason.trim().isEmpty() ? reason.trim() : null);
+
+        return billRepo.save(bill);
     }
 
     private void deleteMatchingBillJournalEntry(String jeDocNumber, Long companyId, BigDecimal expectedAmt) {
@@ -347,7 +474,11 @@ public class BillServiceImpl implements BillService {
             }
 
             Bill bill = billRepo.findByIdAndCompanyId(item.getBillId(), companyId)
-                    .orElseThrow(() -> new RuntimeException("Bill not found"));
+                    .orElseThrow(() -> new AccountingException(ErrorCode.BILL_NOT_FOUND));
+
+            if (bill.getStatus() == TransactionStatus.VOIDED) {
+                throw new AccountingException(ErrorCode.DOCUMENT_VOIDED_IMMUTABLE);
+            }
 
             BigDecimal currentBalance = bill.getBalance() != null ? bill.getBalance() : bill.getTotalAmt();
             BigDecimal newBalance = currentBalance.subtract(item.getAmount());
@@ -380,11 +511,15 @@ public class BillServiceImpl implements BillService {
             payment = paymentRepo.save(payment);
 
             List<PaymentAllocation> allocations = new ArrayList<>();
+            List<String> paidDocNumbers = new ArrayList<>();
             for (com.example.Accounting.request.PaymentReq.InvoicePaymentItem item : req.getPayments()) {
                 if (item.getBillId() == null || item.getAmount() == null || item.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
                     continue;
                 }
                 Bill bill = billRepo.findByIdAndCompanyId(item.getBillId(), companyId).orElseThrow();
+                if (bill.getDocNumber() != null) {
+                    paidDocNumbers.add(bill.getDocNumber());
+                }
                 PaymentAllocation allocation = PaymentAllocation.builder()
                         .payment(payment)
                         .bill(bill)
@@ -393,6 +528,9 @@ public class BillServiceImpl implements BillService {
                 allocations.add(allocation);
             }
             paymentAllocationRepo.saveAll(allocations);
+            String paymentDesc = paidDocNumbers.isEmpty()
+                    ? "Bill Payment"
+                    : "Bill Payment for Bill " + String.join(", ", paidDocNumbers);
             
             // Create Journal Entry for Bill Payment
             Account apAccount = accountRepo.findByNameAndCompanyId("Accounts Payable", companyId)
@@ -409,8 +547,8 @@ public class BillServiceImpl implements BillService {
                     });
 
             // Bill payment: Debit AP, Credit Bank
-            JournalLine debitLine = journalEntryService.createJournalLine(apAccount, true, totalPaymentAmount, 1, "Bill payment");
-            JournalLine creditLine = journalEntryService.createJournalLine(bankAccount, false, totalPaymentAmount, 2, "Bill payment");
+            JournalLine debitLine = journalEntryService.createJournalLine(apAccount, true, totalPaymentAmount, 1, paymentDesc);
+            JournalLine creditLine = journalEntryService.createJournalLine(bankAccount, false, totalPaymentAmount, 2, paymentDesc);
 
             JournalEntry journalEntry = JournalEntry.builder()
                     .company(company)

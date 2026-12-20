@@ -12,8 +12,12 @@ import com.example.Accounting.request.PaymentReq;
 import com.example.Accounting.security.SecurityUtils;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.math.BigDecimal;
@@ -47,6 +51,7 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         Invoice invoice = InvoiceMapper.toEntity(req);
         invoice.setCompany(company);
+        invoice.setCreatedByUserId(SecurityUtils.currentUserId().orElse(null));
 
         if (req.getCustomerId() != null) {
             Customer customer = customerRepo.findById(req.getCustomerId()).orElseThrow();
@@ -89,13 +94,23 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Override
     public Invoice getInvoiceById(Long id) {
         Long companyId = SecurityUtils.requireCompanyId();
-        return invoiceRepo.findByIdAndCompanyId(id, companyId)
+        Invoice invoice = invoiceRepo.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new AccountingException(ErrorCode.INVOICE_NOT_FOUND));
+        if (SecurityUtils.isStaff() && invoice.getStatus() == TransactionStatus.VOIDED) {
+            throw new AccessDeniedException("Only Admin can view voided invoices.");
+        }
+        return invoice;
     }
 
     @Override
     public List<Invoice> listInvoicesForCurrentCompany() {
-        return invoiceRepo.findAllByCompanyIdOrderByTxnDateDesc(SecurityUtils.requireCompanyId());
+        List<Invoice> invoices = invoiceRepo.findAllByCompanyIdOrderByTxnDateDesc(SecurityUtils.requireCompanyId());
+        if (SecurityUtils.isStaff()) {
+            return invoices.stream()
+                    .filter(inv -> inv.getStatus() != TransactionStatus.VOIDED)
+                    .toList();
+        }
+        return invoices;
     }
 
     @Override
@@ -109,6 +124,10 @@ public class InvoiceServiceImpl implements InvoiceService {
         Long companyId = SecurityUtils.requireCompanyId();
         Invoice invoice = invoiceRepo.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new AccountingException(ErrorCode.INVOICE_NOT_FOUND));
+
+        if (invoice.getStatus() == TransactionStatus.VOIDED) {
+            throw new AccountingException(ErrorCode.DOCUMENT_VOIDED_IMMUTABLE);
+        }
 
         String oldDocNumber = invoice.getDocNumber();
 
@@ -230,6 +249,108 @@ public class InvoiceServiceImpl implements InvoiceService {
     }
 
     @Override
+    @Transactional
+    public Invoice voidInvoice(Long id, String reason) {
+        Long companyId = SecurityUtils.requireCompanyId();
+        Invoice invoice = invoiceRepo.findByIdAndCompanyId(id, companyId)
+                .orElseThrow(() -> new AccountingException(ErrorCode.INVOICE_NOT_FOUND));
+
+        if (invoice.getStatus() == TransactionStatus.VOIDED) {
+            throw new AccountingException(ErrorCode.DOCUMENT_ALREADY_VOIDED);
+        }
+
+        Long currentUserId = SecurityUtils.currentUserId().orElse(null);
+        boolean hasPayments = invoice.getStatus() == TransactionStatus.PAID
+                || invoice.getStatus() == TransactionStatus.PARTIALLY_PAID
+                || (invoice.getPayments() != null && !invoice.getPayments().isEmpty());
+
+        if (!SecurityUtils.isAdmin()) {
+            if (invoice.getCreatedByUserId() == null || !invoice.getCreatedByUserId().equals(currentUserId)) {
+                throw new AccessDeniedException("Staff can only void invoices they created.");
+            }
+            if (hasPayments) {
+                throw new AccessDeniedException("Only Admin can void invoices that have payments.");
+            }
+        }
+
+        Account arAccount = accountRepo
+                .findByNameAndCompanyId("Accounts Receivable", companyId)
+                .orElseThrow(() -> new AccountingException(ErrorCode.ACCOUNT_NOT_FOUND, "Accounts Receivable account not found"));
+        Account salesAccount = accountRepo
+                .findByNameAndCompanyId("Sales", companyId)
+                .orElseThrow(() -> new AccountingException(ErrorCode.ACCOUNT_NOT_FOUND, "Sales account not found"));
+
+        // Admin cascade-voids any allocated payments
+        if (invoice.getPayments() != null && !invoice.getPayments().isEmpty()) {
+            for (PaymentAllocation alloc : List.copyOf(invoice.getPayments())) {
+                Payment payment = alloc.getPayment();
+                BigDecimal allocAmt = alloc.getAmount() != null ? alloc.getAmount() : BigDecimal.ZERO;
+                if (payment != null && allocAmt.compareTo(BigDecimal.ZERO) > 0) {
+                    String depositName = payment.getDepositTo() != null ? payment.getDepositTo() : "Bank";
+                    Account depositAccount = accountRepo.findByNameAndCompanyId(depositName, companyId)
+                            .orElseThrow(() -> new AccountingException(ErrorCode.ACCOUNT_NOT_FOUND, "Deposit account not found: " + depositName));
+
+                    JournalLine revDebit = journalEntryService.createJournalLine(arAccount, true, allocAmt, 1, "Void Payment for Invoice " + invoice.getDocNumber());
+                    JournalLine revCredit = journalEntryService.createJournalLine(depositAccount, false, allocAmt, 2, "Void Payment for Invoice " + invoice.getDocNumber());
+                    String payRef = payment.getDocNumber() != null ? payment.getDocNumber() : String.valueOf(payment.getId());
+                    JournalEntry revPayJe = JournalEntry.builder()
+                            .company(invoice.getCompany())
+                            .lines(Arrays.asList(revDebit, revCredit))
+                            .docNumber("VOID-JE-PAY-" + payRef)
+                            .txnDate(LocalDate.now())
+                            .totalDebit(allocAmt)
+                            .totalCredit(allocAmt)
+                            .build();
+                    journalEntryService.saveJournalEntry(revPayJe);
+                    revDebit.setJournalEntry(revPayJe);
+                    revCredit.setJournalEntry(revPayJe);
+                    journalEntryLineRepo.saveAll(Arrays.asList(revDebit, revCredit));
+
+                    BigDecimal remainingPay = (payment.getTotalAmount() != null ? payment.getTotalAmount() : BigDecimal.ZERO).subtract(allocAmt);
+                    payment.setTotalAmount(remainingPay.max(BigDecimal.ZERO));
+                    if (payment.getTotalAmount().compareTo(BigDecimal.ZERO) == 0) {
+                        payment.setVoidedByUserId(currentUserId);
+                        payment.setVoidedAt(LocalDateTime.now());
+                        payment.setVoidReason("Cascade voided from Invoice " + invoice.getDocNumber());
+                    }
+                    if (payment.getAllocations() != null) {
+                        payment.getAllocations().remove(alloc);
+                    }
+                    paymentRepo.save(payment);
+                }
+                paymentAllocationRepo.delete(alloc);
+            }
+            invoice.getPayments().clear();
+        }
+
+        BigDecimal total = invoice.getTotalAmt() != null ? invoice.getTotalAmt() : BigDecimal.ZERO;
+        if (total.compareTo(BigDecimal.ZERO) > 0) {
+            JournalLine revDebit = journalEntryService.createJournalLine(salesAccount, true, total, 1, "Void Invoice " + invoice.getDocNumber());
+            JournalLine revCredit = journalEntryService.createJournalLine(arAccount, false, total, 2, "Void Invoice " + invoice.getDocNumber());
+            JournalEntry reversingJe = JournalEntry.builder()
+                    .company(invoice.getCompany())
+                    .lines(Arrays.asList(revDebit, revCredit))
+                    .docNumber("VOID-JE-" + invoice.getDocNumber())
+                    .txnDate(LocalDate.now())
+                    .totalDebit(total)
+                    .totalCredit(total)
+                    .build();
+            journalEntryService.saveJournalEntry(reversingJe);
+            revDebit.setJournalEntry(reversingJe);
+            revCredit.setJournalEntry(reversingJe);
+            journalEntryLineRepo.saveAll(Arrays.asList(revDebit, revCredit));
+        }
+
+        invoice.setStatus(TransactionStatus.VOIDED);
+        invoice.setBalance(BigDecimal.ZERO);
+        invoice.setVoidedByUserId(currentUserId);
+        invoice.setVoidedAt(LocalDateTime.now());
+        invoice.setVoidReason(reason != null && !reason.trim().isEmpty() ? reason.trim() : null);
+
+        return invoiceRepo.save(invoice);
+    }
+
+    @Override
     @org.springframework.transaction.annotation.Transactional
     public void recordPayments(PaymentReq req) {
         Long companyId = SecurityUtils.requireCompanyId();
@@ -244,6 +365,10 @@ public class InvoiceServiceImpl implements InvoiceService {
 
             Invoice invoice = invoiceRepo.findByIdAndCompanyId(item.getInvoiceId(), companyId)
                     .orElseThrow(() -> new AccountingException(ErrorCode.INVOICE_NOT_FOUND));
+
+            if (invoice.getStatus() == TransactionStatus.VOIDED) {
+                throw new AccountingException(ErrorCode.DOCUMENT_VOIDED_IMMUTABLE);
+            }
 
             BigDecimal currentBalance = invoice.getBalance() != null ? invoice.getBalance() : invoice.getTotalAmt();
             BigDecimal newBalance = currentBalance.subtract(item.getAmount());
@@ -275,12 +400,16 @@ public class InvoiceServiceImpl implements InvoiceService {
                     .build();
             paymentRepo.save(payment);
 
+            List<String> paidDocNumbers = new java.util.ArrayList<>();
             for (PaymentReq.InvoicePaymentItem item : req.getPayments()) {
                 if (item.getInvoiceId() == null || item.getAmount() == null || item.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
                     continue;
                 }
                 Invoice invoice = invoiceRepo.findByIdAndCompanyId(item.getInvoiceId(), companyId).orElse(null);
                 if (invoice != null) {
+                    if (invoice.getDocNumber() != null) {
+                        paidDocNumbers.add(invoice.getDocNumber());
+                    }
                     PaymentAllocation allocation = PaymentAllocation.builder()
                             .payment(payment)
                             .invoice(invoice)
@@ -289,6 +418,9 @@ public class InvoiceServiceImpl implements InvoiceService {
                     paymentAllocationRepo.save(allocation);
                 }
             }
+            String paymentDesc = paidDocNumbers.isEmpty()
+                    ? "Payment Received"
+                    : "Payment Received for Invoice " + String.join(", ", paidDocNumbers);
             Account arAccount = accountRepo
                     .findByNameAndCompanyId("Accounts Receivable", companyId)
                     .orElseGet(() -> {
@@ -310,8 +442,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                         }
                     });
 
-            JournalLine debitLine = journalEntryService.createJournalLine(depositAccount, true, totalPaymentAmount, 1, "Payment received");
-            JournalLine creditLine = journalEntryService.createJournalLine(arAccount, false, totalPaymentAmount, 2, "Payment received");
+            JournalLine debitLine = journalEntryService.createJournalLine(depositAccount, true, totalPaymentAmount, 1, paymentDesc);
+            JournalLine creditLine = journalEntryService.createJournalLine(arAccount, false, totalPaymentAmount, 2, paymentDesc);
 
             JournalEntry journalEntry = JournalEntry.builder()
                     .company(company)

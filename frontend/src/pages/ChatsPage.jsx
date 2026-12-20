@@ -509,8 +509,8 @@ export default function ChatsPage() {
       if (data.requires_confirmation && data.proposed_action) {
         setPendingAction(data.proposed_action)
       }
-    } catch (err) {
-      const errText = `Sorry, an error occurred: ${err.message}`
+    } catch {
+      const errText = 'Sorry, I could not reach the assistant right now. Please check your connection and try again.'
       setMessages((prev) => [...prev, { id: `e-${Date.now()}`, role: 'assistant', content: errText }])
     } finally {
       setIsSending(false)
@@ -547,9 +547,12 @@ export default function ChatsPage() {
       setThreads((prev) =>
         prev.map((t) => (t.id === targetTid ? { ...t, updatedAt: nowIso, lastMessageAt: nowIso } : t))
       )
-    } catch (err) {
+    } catch {
       if (activeThreadIdRef.current === targetTid) {
-        setMessages((prev) => [...prev, { id: `e-${Date.now()}`, role: 'assistant', content: `Error: ${err.message}` }])
+        setMessages((prev) => [
+          ...prev,
+          { id: `e-${Date.now()}`, role: 'assistant', content: 'Could not confirm this action right now. Please try again.' },
+        ])
       }
     } finally {
       setIsSending(false)

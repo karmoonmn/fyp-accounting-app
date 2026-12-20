@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { api } from '../api'
-import { useAuth } from '../context/AuthContext'
+import { useAuth, mapFirebaseErrorToMessage } from '../context/AuthContext'
 import DashboardLayout from '../components/DashboardLayout'
 import { updatePassword } from 'firebase/auth'
 import { auth } from '../firebase'
@@ -230,14 +230,7 @@ export default function Settings() {
       setPasswordState({ newPassword: '', confirmPassword: '' })
       setShowPasswordForm(false)
     } catch (err) {
-      const firebaseErrors = {
-        'auth/invalid-credential': 'Invalid current password',
-        'auth/requires-recent-login': 'Please log out and log in again to change your password',
-        'auth/weak-password': 'Password must be at least 6 characters',
-        'auth/network-request-failed': 'Network error. Please check your connection',
-        'auth/too-many-requests': 'Too many attempts. Please try again later',
-      }
-      setError(firebaseErrors[err.code] || (err instanceof Error ? err.message : 'Failed to update password'))
+      setError(mapFirebaseErrorToMessage(err?.code, err instanceof Error ? err.message : 'Failed to update password'))
     } finally {
       setBusy(false)
     }

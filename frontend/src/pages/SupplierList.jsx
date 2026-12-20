@@ -53,7 +53,7 @@ export default function SupplierList() {
       await api(`/supplier/${id}`, { method: 'DELETE', token })
       setSuppliers((prev) => prev.filter((c) => c.id.toString() !== id.toString()))
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not delete supplier')
+      setError(err instanceof Error ? err.message : 'Could not delete supplier')
     }
   }
 

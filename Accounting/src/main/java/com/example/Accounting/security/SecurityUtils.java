@@ -30,4 +30,18 @@ public final class SecurityUtils {
     public static boolean hasRole(UserRole role) {
         return currentPrincipal().map(p -> p.getRole() == role).orElse(false);
     }
+
+    public static boolean isAdmin() {
+        return currentPrincipal()
+                .map(p -> p.getRole() == UserRole.ADMIN || p.getRole() == UserRole.SUPER_ADMIN)
+                .orElse(false);
+    }
+
+    public static boolean isStaff() {
+        return hasRole(UserRole.STAFF);
+    }
+
+    public static Optional<Long> currentUserId() {
+        return currentPrincipal().map(AccountingPrincipal::getUserId);
+    }
 }

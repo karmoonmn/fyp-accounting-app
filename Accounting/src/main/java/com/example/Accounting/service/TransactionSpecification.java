@@ -5,7 +5,9 @@ import com.example.Accounting.model.Bill;
 import com.example.Accounting.model.Invoice;
 import com.example.Accounting.model.Payment;
 import com.example.Accounting.model.Transaction;
+import com.example.Accounting.model.TransactionStatus;
 import com.example.Accounting.request.TransactionFilter;
+import com.example.Accounting.security.SecurityUtils;
 import jakarta.persistence.criteria.Expression;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -24,6 +26,20 @@ public class TransactionSpecification {
             List<Predicate> predicates = new ArrayList<>();
 
             predicates.add(cb.equal(root.get("company").get("id"), companyId));
+
+            if (SecurityUtils.isStaff()) {
+                Predicate invoiceNotVoided = cb.notEqual(cb.treat(root, Invoice.class).get("status"), TransactionStatus.VOIDED);
+                Predicate billNotVoided = cb.notEqual(cb.treat(root, Bill.class).get("status"), TransactionStatus.VOIDED);
+                Predicate isNotInvoiceOrBill = cb.and(
+                        cb.notEqual(root.type(), Invoice.class),
+                        cb.notEqual(root.type(), Bill.class)
+                );
+                predicates.add(cb.or(
+                        cb.and(cb.equal(root.type(), Invoice.class), invoiceNotVoided),
+                        cb.and(cb.equal(root.type(), Bill.class), billNotVoided),
+                        isNotInvoiceOrBill
+                ));
+            }
 
             if (filter.getType() != null) {
                 switch (filter.getType()) {

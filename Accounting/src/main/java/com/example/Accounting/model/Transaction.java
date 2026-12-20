@@ -27,6 +27,10 @@ public abstract class Transaction {
 
     private String docNumber;
     private LocalDate txnDate;
+    private Long createdByUserId;
+    private Long voidedByUserId;
+    private LocalDateTime voidedAt;
+    private String voidReason;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 

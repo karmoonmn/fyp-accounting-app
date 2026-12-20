@@ -15,6 +15,14 @@ export function setGlobalCompanyId(id) {
   currentCompanyId = id
 }
 
+function friendlyHttpFallback(status) {
+  if (status === 401) return 'Your session has expired. Please log in again.'
+  if (status === 403) return 'You do not have permission to perform this action.'
+  if (status === 404) return 'The requested record could not be found.'
+  if (status >= 500) return 'Something went wrong on the server. Please try again later.'
+  return 'Unable to complete your request. Please try again.'
+}
+
 /**
  * @param {string} path
  * @param {{ method?: string, body?: object, token?: string | null, companyId?: string | number | null }} [opts]
@@ -32,17 +40,26 @@ export async function api(path, opts = {}) {
   if (finalCompanyId) {
     headers['X-Company-Id'] = String(finalCompanyId)
   }
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
+  let res
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new Error('Unable to connect to the server. Please check your internet connection and try again.')
+  }
   const text = await res.text()
   const data = parseJsonSafe(text)
   if (!res.ok) {
-    const msg =
-      (data && (data.message || data.error)) || `Request failed (${res.status})`
-    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg))
+    const rawMsg = data && typeof data.message === 'string' ? data.message.trim() : ''
+    const isGenericSpring =
+      !rawMsg ||
+      rawMsg === 'Internal Server Error' ||
+      rawMsg.startsWith('No static resource') ||
+      rawMsg.startsWith('Failed to convert')
+    throw new Error(isGenericSpring ? friendlyHttpFallback(res.status) : rawMsg)
   }
   return data
 }

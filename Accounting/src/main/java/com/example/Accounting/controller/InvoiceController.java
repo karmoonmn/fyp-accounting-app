@@ -4,6 +4,7 @@ import com.example.Accounting.exception.AccountNotFoundException;
 import com.example.Accounting.model.Invoice;
 import com.example.Accounting.request.InvoiceReq;
 import com.example.Accounting.request.PaymentReq;
+import com.example.Accounting.request.VoidRequest;
 import com.example.Accounting.service.InvoiceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -32,6 +33,10 @@ public class InvoiceController {
             map.put("balance", inv.getBalance());
             map.put("dueDate", inv.getDueDate());
             map.put("status", inv.getStatus());
+            map.put("createdByUserId", inv.getCreatedByUserId());
+            map.put("voidedByUserId", inv.getVoidedByUserId());
+            map.put("voidedAt", inv.getVoidedAt());
+            map.put("voidReason", inv.getVoidReason());
             if (inv.getCustomer() != null) {
                 map.put("customer", java.util.Map.of(
                         "id", inv.getCustomer().getId(),
@@ -65,6 +70,10 @@ public class InvoiceController {
         map.put("balance", invoice.getBalance());
         map.put("totalAmt", invoice.getTotalAmt());
         map.put("status", invoice.getStatus());
+        map.put("createdByUserId", invoice.getCreatedByUserId());
+        map.put("voidedByUserId", invoice.getVoidedByUserId());
+        map.put("voidedAt", invoice.getVoidedAt());
+        map.put("voidReason", invoice.getVoidReason());
         
         if (invoice.getLines() != null) {
             map.put("lines", invoice.getLines().stream().map(l -> {
@@ -107,6 +116,22 @@ public class InvoiceController {
     public ResponseEntity<Void> deleteInvoice(@PathVariable long id) {
         invoiceService.deleteInvoice(id);
         return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+    }
+
+    @PostMapping("/{id}/void")
+    public ResponseEntity<java.util.Map<String, Object>> voidInvoice(
+            @PathVariable long id,
+            @RequestBody(required = false) VoidRequest req) {
+        Invoice invoice = invoiceService.voidInvoice(id, req != null ? req.getReason() : null);
+        java.util.Map<String, Object> map = new java.util.HashMap<>();
+        map.put("id", invoice.getId());
+        map.put("docNumber", invoice.getDocNumber());
+        map.put("status", invoice.getStatus());
+        map.put("balance", invoice.getBalance());
+        map.put("voidedByUserId", invoice.getVoidedByUserId());
+        map.put("voidedAt", invoice.getVoidedAt());
+        map.put("voidReason", invoice.getVoidReason());
+        return ResponseEntity.ok(map);
     }
 
     @PostMapping("/payment")

@@ -77,19 +77,6 @@ public class InvitationService {
             invitationRepo.save(existing);
         }
 
-        // Check if email already exists in Firebase
-        if (FirebaseConfig.firebaseInitialized()) {
-            try {
-                FirebaseAuth.getInstance().getUserByEmail(email);
-                throw new IllegalArgumentException("This email is already registered in the system.");
-            } catch (FirebaseAuthException e) {
-                String code = e.getAuthErrorCode() != null ? e.getAuthErrorCode().name() : "";
-                if (!code.contains("USER_NOT_FOUND")) {
-                    throw new IllegalArgumentException("Could not verify email availability: " + e.getMessage());
-                }
-            }
-        }
-
         Company company = companyRepo.findById(companyId)
                 .orElseThrow(() -> new IllegalArgumentException("Company not found"));
 
@@ -216,9 +203,22 @@ public class InvitationService {
         } catch (FirebaseAuthException e) {
             String code = e.getAuthErrorCode() != null ? e.getAuthErrorCode().name() : "";
             if (code.contains("EMAIL_ALREADY_EXISTS") || code.contains("EMAIL_EXISTS")) {
-                throw new IllegalArgumentException("This email is already registered in Firebase.");
+                try {
+                    UserRecord existingFb = FirebaseAuth.getInstance().getUserByEmail(invitation.getEmail());
+                    if (userRepo.existsByFirebaseUid(existingFb.getUid())) {
+                        throw new IllegalArgumentException("This email is already active in another company.");
+                    }
+                    var update = new UserRecord.UpdateRequest(existingFb.getUid())
+                            .setPassword(body.getPassword())
+                            .setDisplayName(displayName)
+                            .setEmailVerified(true);
+                    firebaseUser = FirebaseAuth.getInstance().updateUser(update);
+                } catch (FirebaseAuthException ex) {
+                    throw new IllegalArgumentException("Could not link existing Firebase user: " + ex.getMessage());
+                }
+            } else {
+                throw new IllegalArgumentException("Could not create Firebase user: " + e.getMessage());
             }
-            throw new IllegalArgumentException("Could not create Firebase user: " + e.getMessage());
         }
 
         User user = new User();

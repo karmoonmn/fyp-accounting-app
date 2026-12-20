@@ -19,24 +19,38 @@ import {
 import { auth } from '../firebase'
 import { api, setGlobalCompanyId } from '../api'
 
-function mapFirebaseErrorToMessage(code, defaultMsg = 'An error occurred') {
+export function mapFirebaseErrorToMessage(code, defaultMsg = 'Authentication failed. Please try again.') {
   const errors = {
-    'auth/invalid-credential': 'Invalid email or password',
-    'auth/user-not-found': 'No account found with this email',
-    'auth/wrong-password': 'Incorrect password',
-    'auth/email-already-in-use': 'This email is already registered',
-    'auth/weak-password': 'Password must be at least 6 characters',
-    'auth/invalid-email': 'Invalid email format',
-    'auth/too-many-requests': 'Too many failed attempts. Please try again later',
-    'auth/operation-not-allowed': 'Email/password sign-in is disabled',
-    'auth/network-request-failed': 'Network error. Please check your connection',
-    'auth/invalid-api-key': 'Invalid configuration',
-    'auth/credential-already-in-use': 'This account is already linked to another provider',
-    'auth/email-already-exists': 'An account with this email already exists',
-    'auth/popup-closed-by-user': 'Authentication cancelled',
-    'auth/unauthorized-domain': 'Domain not authorized for sign-in',
+    'auth/invalid-credential': 'Incorrect email or password. Please try again.',
+    'auth/invalid-login-credentials': 'Incorrect email or password. Please try again.',
+    'auth/user-not-found': 'No account found with this email address.',
+    'auth/wrong-password': 'Incorrect password. Please try again.',
+    'auth/missing-password': 'Please enter your password.',
+    'auth/missing-email': 'Please enter your email address.',
+    'auth/invalid-email': 'Please enter a valid email address.',
+    'auth/user-disabled': 'This account has been disabled. Please contact your administrator.',
+    'auth/email-already-in-use': 'This email address is already registered.',
+    'auth/email-already-exists': 'An account with this email address already exists.',
+    'auth/weak-password': 'Password must be at least 6 characters long.',
+    'auth/requires-recent-login': 'For your security, please log out and log in again before making this change.',
+    'auth/too-many-requests': 'Too many failed attempts. Please wait a few minutes and try again.',
+    'auth/operation-not-allowed': 'Email/password sign-in is currently disabled.',
+    'auth/network-request-failed': 'Network error. Please check your internet connection and try again.',
+    'auth/popup-closed-by-user': 'Sign-in was cancelled.',
+    'auth/expired-action-code': 'This link has expired. Please request a new one.',
+    'auth/invalid-action-code': 'This link is invalid or has already been used.',
+    'auth/credential-already-in-use': 'This account is already linked to another sign-in method.',
+    'auth/unauthorized-domain': 'This domain is not authorized for sign-in.',
+    'auth/invalid-api-key': 'Sign-in service is misconfigured. Please contact support.',
+    'auth/internal-error': 'Something went wrong with the sign-in service. Please try again.',
   }
-  return errors[code] || defaultMsg
+  if (code && errors[code]) {
+    return errors[code]
+  }
+  if (typeof defaultMsg === 'string' && defaultMsg && !defaultMsg.includes('Firebase:') && !defaultMsg.includes('auth/')) {
+    return defaultMsg
+  }
+  return 'Authentication failed. Please check your email and password and try again.'
 }
 
 export const AuthContext = createContext(null)

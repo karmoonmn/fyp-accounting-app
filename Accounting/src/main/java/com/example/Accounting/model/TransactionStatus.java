@@ -5,4 +5,5 @@ public enum TransactionStatus {
     PARTIALLY_PAID,
     PAID,
     OVERDUE,
+    VOIDED
 }

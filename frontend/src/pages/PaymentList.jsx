@@ -79,7 +79,7 @@ export default function PaymentList() {
       await api(`/payment/${id}`, { method: 'DELETE', token })
       setPayments((prev) => prev.filter((p) => p.id.toString() !== id.toString()))
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not delete payment')
+      setError(err instanceof Error ? err.message : 'Could not delete payment')
     }
   }
 
@@ -93,7 +93,7 @@ export default function PaymentList() {
       setPayments(prev => prev.filter(p => !selected.has(p.id.toString())))
       setSelected(new Set())
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not delete payments')
+      setError(err instanceof Error ? err.message : 'Could not delete payments')
     }
   }
 

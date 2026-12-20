@@ -2,6 +2,7 @@ package com.example.Accounting.controller;
 
 import com.example.Accounting.dto.BillReq;
 import com.example.Accounting.model.Bill;
+import com.example.Accounting.request.VoidRequest;
 import com.example.Accounting.service.BillService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -50,6 +51,10 @@ public class BillController {
             map.put("totalAmt", bill.getTotalAmt());
             map.put("balance", bill.getBalance());
             map.put("status", bill.getStatus());
+            map.put("createdByUserId", bill.getCreatedByUserId());
+            map.put("voidedByUserId", bill.getVoidedByUserId());
+            map.put("voidedAt", bill.getVoidedAt());
+            map.put("voidReason", bill.getVoidReason());
             if (bill.getSupplier() != null) {
                 map.put("supplier", java.util.Map.of("id", bill.getSupplier().getId(), "name", bill.getSupplier().getName()));
             }
@@ -64,6 +69,23 @@ public class BillController {
             @RequestHeader("X-Company-Id") Long companyId) {
         billService.deleteBill(id, companyId);
         return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/{id}/void")
+    public ResponseEntity<java.util.Map<String, Object>> voidBill(
+            @PathVariable Long id,
+            @RequestHeader("X-Company-Id") Long companyId,
+            @RequestBody(required = false) VoidRequest req) {
+        Bill bill = billService.voidBill(id, companyId, req != null ? req.getReason() : null);
+        java.util.Map<String, Object> map = new java.util.HashMap<>();
+        map.put("id", bill.getId());
+        map.put("docNumber", bill.getDocNumber());
+        map.put("status", bill.getStatus());
+        map.put("balance", bill.getBalance());
+        map.put("voidedByUserId", bill.getVoidedByUserId());
+        map.put("voidedAt", bill.getVoidedAt());
+        map.put("voidReason", bill.getVoidReason());
+        return ResponseEntity.ok(map);
     }
 
     @PostMapping("/payment")

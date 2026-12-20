@@ -11,5 +11,6 @@ public interface BillService {
     Bill getBillById(Long id, Long companyId);
     List<Bill> getAllBills(Long companyId);
     void deleteBill(Long id, Long companyId);
+    Bill voidBill(Long id, Long companyId, String reason);
     void recordBillPayments(com.example.Accounting.request.PaymentReq req, Long companyId);
 }

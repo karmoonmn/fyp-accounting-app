@@ -31,6 +31,13 @@ const SORT_OPTIONS = [
   { key: 'amount-asc', label: 'Amount (Low-High)' },
 ]
 
+const TYPE_OPTIONS = [
+  { key: 'all', label: 'All' },
+  { key: 'Payment Received', label: 'Payment Received' },
+  { key: 'Bill Payment', label: 'Bill Payment' },
+  { key: 'Void Payment', label: 'Void Payment' },
+]
+
 export default function BankAccountHistory() {
   const navigate = useNavigate()
   const { me, meError, getFreshToken } = useAuth()
@@ -38,6 +45,8 @@ export default function BankAccountHistory() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [searchText, setSearchText] = useState('')
+  const [selectedTypes, setSelectedTypes] = useState(() => new Set())
+  const [showTypeMenu, setShowTypeMenu] = useState(false)
   const [sortBy, setSortBy] = useState('date-desc')
   const [showSortMenu, setShowSortMenu] = useState(false)
   const [dateFrom, setDateFrom] = useState('')
@@ -92,6 +101,11 @@ export default function BankAccountHistory() {
       )
     }
 
+    // Type filter
+    if (selectedTypes.size > 0) {
+      result = result.filter((row) => selectedTypes.has(row.payee || ''))
+    }
+
     // Date range
     if (dateFrom) result = result.filter((row) => (row.date || '') >= dateFrom)
     if (dateTo) result = result.filter((row) => (row.date || '') <= dateTo)
@@ -101,7 +115,13 @@ export default function BankAccountHistory() {
     result.sort((a, b) => {
       let cmp = 0
       switch (field) {
-        case 'date': cmp = (a.date || '').localeCompare(b.date || ''); break
+        case 'date': {
+          cmp = (a.date || '').localeCompare(b.date || '')
+          if (cmp === 0) {
+            cmp = (Number(a.id) || 0) - (Number(b.id) || 0)
+          }
+          break
+        }
         case 'amount': {
           const aAmt = (a.deposit || 0) + (a.payment || 0)
           const bAmt = (b.deposit || 0) + (b.payment || 0)
@@ -114,13 +134,34 @@ export default function BankAccountHistory() {
     })
 
     return result
-  }, [rows, searchText, sortBy, dateFrom, dateTo])
+  }, [rows, searchText, selectedTypes, sortBy, dateFrom, dateTo])
 
-  function clearFilters() {
-    setSearchText(''); setSortBy('date-desc'); setDateFrom(''); setDateTo('')
+  function toggleTypeKey(key) {
+    if (key === 'all') {
+      setSelectedTypes(new Set())
+      return
+    }
+    setSelectedTypes((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   }
 
-  const hasActiveFilters = searchText || dateFrom || dateTo
+  function selectSingleType(key) {
+    if (key === 'all') {
+      setSelectedTypes(new Set())
+    } else {
+      setSelectedTypes(new Set([key]))
+    }
+  }
+
+  function clearFilters() {
+    setSearchText(''); setSelectedTypes(new Set()); setSortBy('date-desc'); setDateFrom(''); setDateTo('')
+  }
+
+  const hasActiveFilters = searchText || selectedTypes.size > 0 || dateFrom || dateTo
 
   return (
     <DashboardLayout activeNav="bank">
@@ -168,53 +209,139 @@ export default function BankAccountHistory() {
         <div className="rounded-2xl border border-[#E5E7EB] bg-white shadow-sm">
           {/* Filter Bar */}
           <div className="border-b border-[#E5E7EB] p-5">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[240px] max-w-[360px]">
-                <HiOutlineMagnifyingGlass className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
-                <input
-                  type="search"
-                  placeholder="Search by ref, payee, memo..."
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] pl-10 pr-3 text-[13px] text-[#111827] placeholder-[#9CA3AF] transition-colors focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[240px] max-w-[360px]">
+                  <HiOutlineMagnifyingGlass className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
+                  <input
+                    type="search"
+                    placeholder="Search by ref, payee, memo..."
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] pl-10 pr-3 text-[13px] text-[#111827] placeholder-[#9CA3AF] transition-colors focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
 
-              <div className="flex items-center gap-2">
-                <HiOutlineCalendarDays className="h-4 w-4 text-[#9CA3AF]" />
-                <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)}
-                  className="h-10 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[13px] text-[#111827] transition-colors focus:border-blue-500 focus:outline-none" />
-                <span className="text-[12px] font-medium text-[#9CA3AF]">to</span>
-                <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)}
-                  className="h-10 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[13px] text-[#111827] transition-colors focus:border-blue-500 focus:outline-none" />
-              </div>
+                <div className="flex items-center gap-2">
+                  <HiOutlineCalendarDays className="h-4 w-4 text-[#9CA3AF]" />
+                  <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)}
+                    className="h-10 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[13px] text-[#111827] transition-colors focus:border-blue-500 focus:outline-none" />
+                  <span className="text-[12px] font-medium text-[#9CA3AF]">to</span>
+                  <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)}
+                    className="h-10 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[13px] text-[#111827] transition-colors focus:border-blue-500 focus:outline-none" />
+                </div>
 
-              <div className="relative">
-                <button type="button" onClick={() => setShowSortMenu(!showSortMenu)}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[13px] font-medium text-[#111827] transition-colors hover:border-blue-400">
-                  <HiOutlineArrowsUpDown className="h-4 w-4 text-[#6B7280]" />
-                  {SORT_OPTIONS.find((o) => o.key === sortBy)?.label || 'Sort'}
-                  <HiOutlineChevronDown className="h-3.5 w-3.5 text-[#6B7280]" />
-                </button>
-                {showSortMenu && (
-                  <div className="absolute right-0 top-12 z-50 w-48 rounded-xl border border-[#E5E7EB] bg-white p-1.5 shadow-xl">
-                    {SORT_OPTIONS.map((opt) => (
-                      <button key={opt.key} type="button"
-                        onClick={() => { setSortBy(opt.key); setShowSortMenu(false) }}
-                        className={`w-full rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors ${sortBy === opt.key ? 'bg-blue-50 text-blue-700' : 'text-[#374151] hover:bg-[#F9FAFB]'}`}>
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                <div className="relative">
+                  <button type="button" onClick={() => setShowSortMenu(!showSortMenu)}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[13px] font-medium text-[#111827] transition-colors hover:border-blue-400">
+                    <HiOutlineArrowsUpDown className="h-4 w-4 text-[#6B7280]" />
+                    {SORT_OPTIONS.find((o) => o.key === sortBy)?.label || 'Sort'}
+                    <HiOutlineChevronDown className="h-3.5 w-3.5 text-[#6B7280]" />
+                  </button>
+                  {showSortMenu && (
+                    <div className="absolute right-0 top-12 z-50 w-48 rounded-xl border border-[#E5E7EB] bg-white p-1.5 shadow-xl">
+                      {SORT_OPTIONS.map((opt) => (
+                        <button key={opt.key} type="button"
+                          onClick={() => { setSortBy(opt.key); setShowSortMenu(false) }}
+                          className={`w-full rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors ${sortBy === opt.key ? 'bg-blue-50 text-blue-700' : 'text-[#374151] hover:bg-[#F9FAFB]'}`}>
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {hasActiveFilters && (
+                  <button type="button" onClick={clearFilters}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 text-[13px] font-medium text-red-600 transition-colors hover:bg-red-100">
+                    <HiOutlineXMark className="h-4 w-4" /> Clear
+                  </button>
                 )}
               </div>
 
-              {hasActiveFilters && (
-                <button type="button" onClick={clearFilters}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 text-[13px] font-medium text-red-600 transition-colors hover:bg-red-100">
-                  <HiOutlineXMark className="h-4 w-4" /> Clear
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowTypeMenu((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                      selectedTypes.size > 0
+                        ? 'border-blue-300 bg-blue-50 text-blue-700'
+                        : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F3F4F6]'
+                    }`}
+                    title="Choose multiple types to display"
+                  >
+                    <HiOutlineFunnel className="h-3.5 w-3.5" />
+                    Filter
+                    {selectedTypes.size > 0 && (
+                      <span className="ml-0.5 rounded-full bg-blue-600 px-1.5 py-0.2 text-[10px] text-white">
+                        {selectedTypes.size}
+                      </span>
+                    )}
+                  </button>
+                  {showTypeMenu && (
+                    <div className="absolute left-0 top-10 z-50 w-56 rounded-xl border border-[#E5E7EB] bg-white p-2 shadow-xl">
+                      <div className="mb-1.5 flex items-center justify-between px-2 py-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-[#6B7280]">
+                          Show Types
+                        </span>
+                        {selectedTypes.size > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTypes(new Set())}
+                            className="text-[11px] font-semibold text-blue-600 hover:underline"
+                          >
+                            Show All
+                          </button>
+                        )}
+                      </div>
+                      {TYPE_OPTIONS.filter((o) => o.key !== 'all').map((opt) => (
+                        <label
+                          key={opt.key}
+                          className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-[#374151] hover:bg-[#F9FAFB]"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedTypes.has(opt.key)}
+                            onChange={() => toggleTypeKey(opt.key)}
+                            className="h-4 w-4 rounded border-[#D1D5DB] accent-blue-600"
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      ))}
+                      <div className="mt-1.5 border-t border-[#F3F4F6] pt-1.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setShowTypeMenu(false)}
+                          className="rounded-lg bg-blue-600 px-3 py-1 text-[12px] font-semibold text-white hover:bg-blue-700"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {TYPE_OPTIONS.map((opt) => {
+                  const isSelected = opt.key === 'all' ? selectedTypes.size === 0 : selectedTypes.has(opt.key)
+                  const count = opt.key === 'all' ? rows.length : rows.filter((r) => r.payee === opt.key).length
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => selectSingleType(opt.key)}
+                      className={`rounded-full px-4 py-1.5 text-[12px] font-semibold transition-all ${
+                        isSelected
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'bg-[#F3F4F6] text-[#6B7280] hover:bg-[#E5E7EB]'
+                      }`}
+                    >
+                      {opt.label}
+                      {opt.key !== 'all' && <span className="ml-1.5 opacity-70">{count}</span>}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
 

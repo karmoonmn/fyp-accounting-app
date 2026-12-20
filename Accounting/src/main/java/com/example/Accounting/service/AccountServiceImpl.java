@@ -59,13 +59,23 @@ public class AccountServiceImpl implements AccountService {
 
             balance = balance.add(debit).subtract(credit);
 
+            String desc = line.getDescription() != null ? line.getDescription() : "";
+            String displayType = desc.isEmpty() ? "Transaction" : desc;
+            if (desc.toLowerCase().startsWith("void payment")) {
+                displayType = "Void Payment";
+            } else if ("bill payment".equalsIgnoreCase(desc)) {
+                displayType = "Bill Payment";
+            } else if ("payment received".equalsIgnoreCase(desc)) {
+                displayType = "Payment Received";
+            }
+
             LedgerLineDto dto = LedgerLineDto.builder()
                     .id(String.valueOf(line.getId()))
                     .date(line.getJournalEntry() != null && line.getJournalEntry().getTxnDate() != null ? line.getJournalEntry().getTxnDate().toString() : "")
                     .refNo(line.getJournalEntry() != null ? line.getJournalEntry().getDocNumber() : "")
                     .refType("Journal")
-                    .payee(line.getDescription() != null ? line.getDescription() : "Transaction")
-                    .memo(line.getDescription() != null ? line.getDescription() : "")
+                    .payee(displayType)
+                    .memo(desc)
                     .deposit(debit.compareTo(BigDecimal.ZERO) > 0 ? debit : null)
                     .payment(credit.compareTo(BigDecimal.ZERO) > 0 ? credit : null)
                     .balance(balance)
@@ -73,13 +83,30 @@ public class AccountServiceImpl implements AccountService {
                     
             if (line.getJournalEntry() != null && line.getJournalEntry().getDocNumber() != null) {
                 String docNumber = line.getJournalEntry().getDocNumber();
-                if (docNumber.startsWith("JE-PAY-")) {
+                if (docNumber.startsWith("VOID-JE-PAY-")) {
+                    dto.setPayee("Void Payment");
+                } else if (docNumber.startsWith("JE-PAY-")) {
                     String paymentDocNumber = docNumber.substring(7);
                     Payment payment = paymentMap.get(paymentDocNumber);
                     if (payment != null) {
+                        boolean isBill = "BILL_PAYMENT".equals(payment.getPaymentType());
                         dto.setPaymentId(payment.getId());
-                        dto.setPaymentDocType("BILL_PAYMENT".equals(payment.getPaymentType()) ? "Bill" : "Invoice");
-                        dto.setRefType("BILL_PAYMENT".equals(payment.getPaymentType()) ? "Bill Payment" : "Invoice Receipt");
+                        dto.setPaymentDocType(isBill ? "Bill" : "Invoice");
+                        dto.setRefType(isBill ? "Bill Payment" : "Invoice Receipt");
+                        dto.setPayee(isBill ? "Bill Payment" : "Payment Received");
+                        if (("bill payment".equalsIgnoreCase(desc) || "payment received".equalsIgnoreCase(desc) || desc.isEmpty())
+                                && payment.getAllocations() != null && !payment.getAllocations().isEmpty()) {
+                            List<String> docNums = payment.getAllocations().stream()
+                                    .map(a -> isBill
+                                            ? (a.getBill() != null ? a.getBill().getDocNumber() : null)
+                                            : (a.getInvoice() != null ? a.getInvoice().getDocNumber() : null))
+                                    .filter(d -> d != null && !d.isBlank())
+                                    .toList();
+                            if (!docNums.isEmpty()) {
+                                dto.setMemo((isBill ? "Bill Payment for Bill " : "Payment Received for Invoice ")
+                                        + String.join(", ", docNums));
+                            }
+                        }
                     }
                 }
             }
