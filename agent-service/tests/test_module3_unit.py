@@ -17,11 +17,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from langchain_core.messages import HumanMessage, AIMessage
 
 from app.agents.query_decomposer import query_decomposer
-from app.agents.sql_builder import sql_query_builder
+from app.agents.sql_builder import sql_builder as sql_query_builder
 from app.agents.aggregation_agent import aggregation_agent
 from app.agents.rag_agent import rag_agent
 from app.agents.analytics_agent import analytics_agent
 from app.agents.out_of_scope import out_of_scope_agent, OUT_OF_SCOPE_RESPONSE
+from app.agents.classifier import classification_agent
+from app.models.classification import ClassificationResult
 
 
 # ==============================================================================
@@ -57,7 +59,7 @@ class TestQueryDecomposition:
 
         assert "sub_queries" in result
         assert len(result["sub_queries"]) == 3
-        assert "synthesis_instruction" in result
+        assert "synthesis_instruction" in result.get("response_metadata", {})
 
 
 # ==============================================================================
@@ -87,8 +89,8 @@ class TestSqlQueryBuilder:
         }
         result = await sql_query_builder(state)
 
-        assert "generated_sql" in result
-        sql = result["generated_sql"]["sql"]
+        assert "sql_queries" in result
+        sql = result["sql_queries"][0]
         assert sql.strip().upper().startswith("SELECT")
         assert "company_id = 1" in sql
         assert "DELETE" not in sql and "DROP" not in sql
@@ -105,10 +107,10 @@ class TestFinancialDataRetrieval:
     @patch("app.agents.rag_agent.run_agent_with_tools")
     async def test_retrieve_financial_data_via_rag_tools(self, mock_run_agent):
         """FR-13: Verify RAG agent queries report APIs based on date and parameter filters."""
-        mock_run_agent.return_value = {
-            "final_response": "Your total revenue from 2026-01-01 to 2026-06-30 was $84,200.00.",
-            "messages": [AIMessage(content="Revenue retrieved successfully.")],
-        }
+        mock_run_agent.return_value = (
+            "Your total revenue from 2026-01-01 to 2026-06-30 was $84,200.00.",
+            [AIMessage(content="Revenue retrieved successfully.")]
+        )
 
         state = {
             "auth_token": "mock-token-xyz",
@@ -172,19 +174,15 @@ class TestMLForecastingService:
     """Tests triggering backend forecasting model for future income/expense projections (FR-16)."""
 
     @pytest.mark.asyncio
-    @patch("app.agents.analytics_agent.ml_client.forecast_revenue")
-    @patch("app.agents.analytics_agent.ml_client.forecast_expenses")
+    @patch("app.agents.analytics_agent.ml_client.predict")
     @patch("app.agents.analytics_agent._get_model")
-    async def test_invoke_ml_forecasting_service(self, mock_get_model, mock_forecast_exp, mock_forecast_rev):
+    async def test_invoke_ml_forecasting_service(self, mock_get_model, mock_ml_predict):
         """FR-16: Invoke ML forecasting engine and synthesize prediction curves."""
         # 1. Mock ML microservice response
-        mock_forecast_rev.return_value = {
-            "historical": [{"ds": "2026-08", "y": 50000}],
-            "forecast": [{"ds": "2026-12", "yhat": 58000, "yhat_lower": 54000, "yhat_upper": 62000}]
-        }
-        mock_forecast_exp.return_value = {
-            "historical": [{"ds": "2026-08", "y": 30000}],
-            "forecast": [{"ds": "2026-12", "yhat": 32000, "yhat_lower": 29000, "yhat_upper": 35000}]
+        mock_ml_predict.return_value = {
+            "category": "Total",
+            "predictions": [{"month": "2026-12", "predictedAmount": 58000, "lowerBound": 54000, "upperBound": 62000}],
+            "metrics": {"mae": 500}
         }
 
         # 2. Mock model plan
@@ -192,13 +190,12 @@ class TestMLForecastingService:
         mock_plan_resp = MagicMock()
         mock_plan_resp.content = json.dumps({
             "forecasts": [
-                {"type": "revenue", "months_ahead": 4, "category": "Total"},
-                {"type": "expense", "months_ahead": 4, "category": "Total"}
+                {"type": "revenue", "months_ahead": 4, "category": "Total"}
             ]
         })
 
         mock_synth_resp = MagicMock()
-        mock_synth_resp.content = "Projected revenue for December 2026 is $58,000 against expenses of $32,000."
+        mock_synth_resp.content = "Projected revenue for December 2026 is $58,000."
 
         mock_model.ainvoke = AsyncMock(side_effect=[mock_plan_resp, mock_synth_resp])
         mock_get_model.return_value = mock_model
@@ -210,10 +207,11 @@ class TestMLForecastingService:
             "messages": [HumanMessage(content="Forecast our cashflow for the next 4 months")],
         }
 
-        result = await analytics_agent(state)
+        with patch("app.agents.analytics_agent.spring_boot_client.get_profit_loss", new=AsyncMock(return_value={"revenueAccounts": [{"monthlyTotals": {"2026-01": 1000, "2026-02": 1100, "2026-03": 1200}}]})), \
+             patch("app.agents.analytics_agent.spring_boot_client.get_expense_analysis", new=AsyncMock(return_value={})):
+            result = await analytics_agent(state)
 
-        assert mock_forecast_rev.called
-        assert mock_forecast_exp.called
+        assert mock_ml_predict.called
         assert "Projected revenue" in result["final_response"]
 
 
