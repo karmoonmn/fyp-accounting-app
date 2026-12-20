@@ -32,6 +32,7 @@ public class InvoiceMapper {
                 .shipAddr(req.getShipAddr())
                 .shipDate(req.getShipDate())
                 .dueDate(req.getDueDate())
+                .status(com.example.Accounting.model.TransactionStatus.UNPAID)
                 .lines(lines)
                 .build();
 

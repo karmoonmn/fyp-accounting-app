@@ -56,10 +56,10 @@ async def aggregation_agent(state: AgentState) -> dict[str, Any]:
     messages = [
         SystemMessage(content=AGGREGATION_SYSTEM_PROMPT),
         SystemMessage(content=(
-            f"User's original question: {state['user_input']}\n\n"
+            f"User's original question: {state.get('user_input', '')}\n\n"
             f"Raw data:\n{json.dumps(query_results, indent=2, default=str)}"
         )),
-        *state["messages"],
+        *state.get("messages", []),
     ]
 
     response = await model.ainvoke(messages)
