@@ -47,6 +47,8 @@ public class SecurityConfig {
                         .requestMatchers("/error", "/health").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/register-company").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/auth/invite/validate").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/auth/invite/accept").permitAll()
                         .requestMatchers(HttpMethod.DELETE, "/api/threads/**").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/**")
                         .hasAnyRole(UserRoleNames.SUPER_ADMIN, UserRoleNames.ADMIN)

@@ -14,6 +14,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import { API_BASE } from '../api'
+import MarkdownMessage from './MarkdownMessage'
 
 const QUICK_PROMPTS = [
   { emoji: '📊', text: 'What was my revenue last month?' },
@@ -26,15 +27,6 @@ const WELCOME_MESSAGE = {
   id: 'welcome',
   role: 'assistant',
   text: "Hi! I'm your AI Accounting Assistant. I can help create invoices, manage expenses, analyze finances, and forecast trends.\n\nHow can I help you today?",
-}
-
-function formatMarkdown(text) {
-  if (!text) return ''
-  return text
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code style="background:#E5E7EB;padding:1px 5px;border-radius:4px;font-size:12px">$1</code>')
-    .replace(/^[\*•\-]\s+(.*)$/gm, '<div style="padding-left:12px;margin:4px 0">• $1</div>')
-    .replace(/\n/g, '<br/>')
 }
 
 function parseUserMessage(rawText) {
@@ -441,7 +433,7 @@ export default function FloatingAiChat() {
                     <HiOutlineSparkles className="h-4 w-4 text-[#0F766E]" />
                   </div>
                   <div className="max-w-[85%] rounded-2xl rounded-bl-lg bg-white px-4 py-3 text-[14px] leading-relaxed text-[#374151] shadow-sm ring-1 ring-black/[0.06]">
-                    <div dangerouslySetInnerHTML={{ __html: formatMarkdown(m.text) }} />
+                    <MarkdownMessage content={m.text} />
                   </div>
                 </div>
               )

@@ -2,11 +2,14 @@ package com.example.Accounting.controller;
 
 import com.example.Accounting.model.Company;
 import com.example.Accounting.model.User;
+import com.example.Accounting.model.UserInvitation;
 import com.example.Accounting.model.UserRole;
 import com.example.Accounting.repo.CompanyRepo;
 import com.example.Accounting.repo.UserRepo;
 import com.example.Accounting.security.AccountingPrincipal;
 import com.example.Accounting.security.SecurityUtils;
+import com.example.Accounting.service.CompanyDeletionService;
+import com.example.Accounting.service.InvitationService;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.UserRecord;
 import lombok.Builder;
@@ -26,6 +29,8 @@ public class SettingsController {
 
     private final UserRepo userRepo;
     private final CompanyRepo companyRepo;
+    private final InvitationService invitationService;
+    private final CompanyDeletionService companyDeletionService;
 
     @GetMapping
     public ResponseEntity<SettingsResponse> getSettings() {
@@ -40,10 +45,14 @@ public class SettingsController {
         UserDto userDto = toUserDto(user);
         CompanyDto companyDto = toCompanyDto(company);
         List<UserDto> users = new ArrayList<>();
+        List<InviteDto> pendingInvites = new ArrayList<>();
 
         if (user.getRole() == UserRole.ADMIN || user.getRole() == UserRole.SUPER_ADMIN) {
             users = userRepo.findByCompanyId(company.getId()).stream()
                     .map(this::toUserDto)
+                    .collect(Collectors.toList());
+            pendingInvites = invitationService.listCompanyInvites(company.getId()).stream()
+                    .map(this::toInviteDto)
                     .collect(Collectors.toList());
         }
 
@@ -51,6 +60,7 @@ public class SettingsController {
                 .user(userDto)
                 .company(companyDto)
                 .users(users)
+                .pendingInvites(pendingInvites)
                 .build());
     }
 
@@ -112,6 +122,19 @@ public class SettingsController {
         companyRepo.save(company);
 
         return ResponseEntity.ok(toCompanyDto(company));
+    }
+
+    @DeleteMapping("/company")
+    public ResponseEntity<Void> deleteCompany() {
+        AccountingPrincipal principal = SecurityUtils.currentPrincipal()
+                .orElseThrow(() -> new IllegalStateException("Unauthenticated"));
+
+        if (principal.getRole() != UserRole.ADMIN && principal.getRole() != UserRole.SUPER_ADMIN) {
+            throw new IllegalArgumentException("Only admins can delete the company");
+        }
+
+        companyDeletionService.deleteCompanyAndAllData(principal.getCompanyId());
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/users/{id}")
@@ -284,11 +307,36 @@ public class SettingsController {
         private String fiscalYearStart;
     }
 
+    private InviteDto toInviteDto(UserInvitation inv) {
+        return InviteDto.builder()
+                .id(inv.getId())
+                .email(inv.getEmail())
+                .name(inv.getName())
+                .role(inv.getRole().name())
+                .status(inv.getStatus().name())
+                .expiresAt(inv.getExpiresAt().toString())
+                .createdAt(inv.getCreatedAt().toString())
+                .build();
+    }
+
+    @Data
+    @Builder
+    public static class InviteDto {
+        private Long id;
+        private String email;
+        private String name;
+        private String role;
+        private String status;
+        private String expiresAt;
+        private String createdAt;
+    }
+
     @Data
     @Builder
     public static class SettingsResponse {
         private UserDto user;
         private CompanyDto company;
         private List<UserDto> users;
+        private List<InviteDto> pendingInvites;
     }
 }

@@ -68,13 +68,13 @@ export default function DashboardLayout({ children, activeNav = 'dashboard' }) {
     { key: 'bank', icon: HiOutlineCreditCard, label: 'Bank Account', onClick: () => navigate('/bank') },
 
     { key: 'reports', icon: HiOutlineChartBar, label: 'Reports', onClick: () => navigate('/reports') },
-    {
-      key: 'analytics',
-      icon: HiOutlinePresentationChartLine,
-      label: 'Financial Forecast',
-      onClick: () => navigate('/analytics'),
-    },
-    // { key: 'accounts', icon: HiOutlineBookOpen, label: 'Chart of Accounts', onClick: () => navigate('/accounts') },
+    // {
+    //   key: 'analytics',
+    //   icon: HiOutlinePresentationChartLine,
+    //   label: 'Financial Forecast',
+    //   onClick: () => navigate('/analytics'),
+    // },
+    { key: 'accounts', icon: HiOutlineBookOpen, label: 'Chart of Accounts', onClick: () => navigate('/accounts') },
     { key: 'chats', icon: HiOutlineChatBubbleLeftRight, label: 'Chats', onClick: () => navigate('/chats') },
     // { key: 'quick', icon: HiOutlineSparkles, label: 'Quick Action', onClick: () => navigate('/quick') },
   ]

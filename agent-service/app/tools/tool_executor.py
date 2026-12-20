@@ -122,6 +122,119 @@ async def _execute_tool(
             bill_id = tool_args.get("bill_id")
             result = await spring_boot_client.get_bill(int(bill_id), token, company_id)
 
+        elif tool_name == "get_bills_by_supplier":
+            query = (tool_args.get("supplier_name") or "").strip().lower()
+            bills = await spring_boot_client.list_bills(token, company_id)
+            matched = [
+                b for b in bills
+                if query in ((b.get("supplier") or {}).get("name") or "").lower()
+            ]
+            total_billed = round(sum(float(b.get("totalAmt") or 0) for b in matched), 2)
+            total_outstanding = round(sum(float(b.get("balance") or 0) for b in matched), 2)
+            total_paid = round(total_billed - total_outstanding, 2)
+            result = {
+                "supplier_query": tool_args.get("supplier_name"),
+                "bill_count": len(matched),
+                "total_billed": total_billed,
+                "total_paid": total_paid,
+                "total_outstanding": total_outstanding,
+                "bills": [
+                    {
+                        "docNumber": b.get("docNumber"),
+                        "txnDate": b.get("txnDate"),
+                        "dueDate": b.get("dueDate"),
+                        "supplier": (b.get("supplier") or {}).get("name"),
+                        "totalAmt": b.get("totalAmt"),
+                        "balance": b.get("balance"),
+                        "status": b.get("status"),
+                    }
+                    for b in matched
+                ],
+            }
+
+        elif tool_name == "get_supplier_spending_summary":
+            year = tool_args.get("year")
+            start_date = (tool_args.get("start_date") or "").strip() or None
+            end_date = (tool_args.get("end_date") or "").strip() or None
+            year_prefix = f"{int(year)}-" if year and not (start_date or end_date) else None
+            bills = await spring_boot_client.list_bills(token, company_id)
+            by_sup: dict[str, dict[str, Any]] = {}
+            for b in bills:
+                txn_date = str(b.get("txnDate") or "")
+                if year_prefix and not txn_date.startswith(year_prefix):
+                    continue
+                if start_date and txn_date < start_date:
+                    continue
+                if end_date and txn_date > end_date:
+                    continue
+                sname = ((b.get("supplier") or {}).get("name")) or "Unknown"
+                entry = by_sup.setdefault(sname, {"supplier": sname, "bill_count": 0, "total_billed": 0.0, "total_paid": 0.0, "total_outstanding": 0.0})
+                amt = float(b.get("totalAmt") or 0)
+                bal = float(b.get("balance") or 0)
+                entry["bill_count"] += 1
+                entry["total_billed"] = round(entry["total_billed"] + amt, 2)
+                entry["total_outstanding"] = round(entry["total_outstanding"] + bal, 2)
+                entry["total_paid"] = round(entry["total_billed"] - entry["total_outstanding"], 2)
+            ranked = sorted(by_sup.values(), key=lambda x: x["total_billed"], reverse=True)
+            result = {
+                "year": year,
+                "start_date": start_date,
+                "end_date": end_date,
+                "top_supplier": ranked[0] if ranked else None,
+                "suppliers_ranked_descending": ranked,
+            }
+
+        elif tool_name == "get_invoices_by_customer":
+            query = (tool_args.get("customer_name") or "").strip().lower()
+            invoices = await spring_boot_client.list_invoices(token, company_id)
+            matched = [
+                inv for inv in invoices
+                if query in ((inv.get("customer") or {}).get("name") or "").lower()
+            ]
+            total_invoiced = round(sum(float(inv.get("totalAmt") or 0) for inv in matched), 2)
+            total_outstanding = round(sum(float(inv.get("balance") or 0) for inv in matched), 2)
+            total_paid = round(total_invoiced - total_outstanding, 2)
+            result = {
+                "customer_query": tool_args.get("customer_name"),
+                "invoice_count": len(matched),
+                "total_invoiced": total_invoiced,
+                "total_paid": total_paid,
+                "total_outstanding": total_outstanding,
+                "invoices": [
+                    {
+                        "docNumber": inv.get("docNumber"),
+                        "txnDate": inv.get("txnDate"),
+                        "dueDate": inv.get("dueDate"),
+                        "customer": (inv.get("customer") or {}).get("name"),
+                        "totalAmt": inv.get("totalAmt"),
+                        "balance": inv.get("balance"),
+                        "status": inv.get("status"),
+                    }
+                    for inv in matched
+                ],
+            }
+
+        elif tool_name == "get_monthly_revenue_summary":
+            year = int(tool_args.get("year") or 2026)
+            year_prefix = f"{year}-"
+            invoices = await spring_boot_client.list_invoices(token, company_id)
+            by_month: dict[str, dict[str, Any]] = {}
+            for inv in invoices:
+                txn_date = str(inv.get("txnDate") or "")
+                if not txn_date.startswith(year_prefix):
+                    continue
+                ym = txn_date[:7]
+                entry = by_month.setdefault(ym, {"month": ym, "invoice_count": 0, "total_revenue": 0.0})
+                entry["invoice_count"] += 1
+                entry["total_revenue"] = round(entry["total_revenue"] + float(inv.get("totalAmt") or 0), 2)
+            chronological = [by_month[k] for k in sorted(by_month.keys())]
+            highest = max(chronological, key=lambda x: x["total_revenue"], default=None)
+            result = {
+                "year": year,
+                "highest_month": highest,
+                "monthly_breakdown": chronological,
+            }
+
         # ── Account tools ─────────────────────────────────────
         elif tool_name == "get_chart_of_accounts":
             result = await spring_boot_client.get_account_tree(token, company_id)
@@ -135,8 +248,10 @@ async def _execute_tool(
             )
 
         elif tool_name == "get_balance_sheet":
+            from datetime import date
+            as_of = (tool_args.get("as_of_date") or "").strip() or date.today().isoformat()
             result = await spring_boot_client.get_balance_sheet(
-                tool_args.get("as_of_date", ""),
+                as_of,
                 token, company_id,
             )
 
@@ -148,6 +263,21 @@ async def _execute_tool(
 
         elif tool_name == "get_accounts_receivable_aging":
             result = await spring_boot_client.get_ar_aging(token, company_id)
+            if isinstance(result, dict) and isinstance(result.get("buckets"), list):
+                totals: dict[str, float] = {}
+                for bucket in result["buckets"]:
+                    for item in bucket.get("items") or []:
+                        name = item.get("name") or "Unknown"
+                        totals[name] = round(totals.get(name, 0.0) + float(item.get("amount") or 0.0), 2)
+                sorted_totals = [
+                    {"customer": k, "total_owed": v}
+                    for k, v in sorted(totals.items(), key=lambda kv: kv[1], reverse=True)
+                ]
+                result = {
+                    "highest_customer_owed": sorted_totals[0] if sorted_totals else None,
+                    "customer_totals_descending": sorted_totals,
+                    **result,
+                }
 
         elif tool_name == "get_accounts_payable_aging":
             result = await spring_boot_client.get_ap_aging(token, company_id)
@@ -221,6 +351,28 @@ async def run_agent_with_tools(
         # If no tool calls → the model produced a final text answer
         if not response.tool_calls:
             clean_text = extract_text_content(response.content)
+            # Gemini (e.g. gemini-2.5-flash-lite) can occasionally return
+            # output_tokens=0 (content='') when tools remain bound after a
+            # ToolMessage. Synthesize once without bound tools if we already
+            # have tool results; otherwise return directly to preserve fallback.
+            if (not clean_text or not clean_text.strip()) and any(
+                isinstance(m, ToolMessage) for m in messages
+            ):
+                logger.warning(
+                    "Model returned empty content with bound tools after ToolMessage; synthesizing without tools"
+                )
+                messages.pop()
+                synth_call = (
+                    (lambda: model_factory().ainvoke(messages))
+                    if model_factory
+                    else (lambda: model.ainvoke(messages))
+                )
+                synth_resp: AIMessage = await invoke_with_retry(call_factory=synth_call)
+                synth_text = extract_text_content(synth_resp.content)
+                synth_resp.content = synth_text
+                messages.append(synth_resp)
+                return synth_text, messages
+
             response.content = clean_text
             logger.info("Tool loop finished after %d iteration(s)", iteration + 1)
             return clean_text, messages
@@ -254,7 +406,19 @@ async def run_agent_with_tools(
                 ToolMessage(content=result_str, tool_call_id=tool_id)
             )
 
-    # Safety: if we hit max iterations, return whatever we have
-    logger.warning("Tool loop hit max iterations (%d)", max_iterations)
-    last_content = extract_text_content(messages[-1].content) if messages else "I was unable to complete the request."
-    return last_content, messages
+    # Safety: if we hit max iterations or got empty responses, run one final
+    # tool-free synthesis call so the user gets a natural-language answer
+    # rather than raw ToolMessage JSON or an empty fallback.
+    logger.warning("Tool loop ended without final text (iterations=%d); running synthesis fallback", max_iterations)
+    try:
+        synth_call = (lambda: model_factory().ainvoke(messages)) if model_factory else (lambda: model.ainvoke(messages))
+        synth_resp: AIMessage = await invoke_with_retry(call_factory=synth_call)
+        synth_text = extract_text_content(synth_resp.content)
+        if synth_text and synth_text.strip():
+            synth_resp.content = synth_text
+            messages.append(synth_resp)
+            return synth_text, messages
+    except Exception as e:
+        logger.warning("Final synthesis fallback failed: %s", e)
+
+    return "I was unable to complete the request.", messages
