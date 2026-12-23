@@ -17,6 +17,8 @@ import {
   HiOutlineBookOpen,
   HiOutlineBanknotes,
   HiOutlineChatBubbleLeftRight,
+  HiOutlineShieldCheck,
+  HiOutlineUser,
 } from 'react-icons/hi2'
 import { useAuth } from '../context/AuthContext'
 import FloatingAiChat from './FloatingAiChat'
@@ -100,6 +102,10 @@ export default function DashboardLayout({ children, activeNav = 'dashboard' }) {
   const companyTitle = me?.companyName || (me?.companyId ? `Company #${me.companyId}` : 'Company')
   const userName = me?.userName || (me?.userId ? `User #${me.userId}` : 'User')
   const userEmail = firebaseUser.email || '—'
+  const rawRole = me?.role ? String(me.role).toUpperCase() : ''
+  const isAdminRole = rawRole === 'ADMIN' || rawRole === 'SUPER_ADMIN'
+  const roleLabel = rawRole === 'SUPER_ADMIN' ? 'SUPER ADMIN' : rawRole || ''
+  const visibleNavItems = navItems.filter((item) => item.key !== 'reports' || isAdminRole)
 
   return (
     <div className="w-full h-screen min-w-[1200px] flex bg-[#F9FAFB] overflow-hidden">
@@ -135,7 +141,7 @@ export default function DashboardLayout({ children, activeNav = 'dashboard' }) {
 
         <nav className="flex-1 px-4 py-2 overflow-y-auto">
           <div className="flex flex-col gap-1">
-            {navItems.map((item) => (
+            {visibleNavItems.map((item) => (
               <div key={item.key} className="relative group">
                 <div className="flex flex-col">
                   <button
@@ -256,7 +262,20 @@ export default function DashboardLayout({ children, activeNav = 'dashboard' }) {
                   </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[#111827] text-[15px] font-semibold truncate">{userName}</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[#111827] text-[15px] font-semibold truncate">{userName}</span>
+                    {roleLabel && (
+                      <span
+                        className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide shrink-0 ${
+                          isAdminRole
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        {roleLabel}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-[#6B7280] text-[13px] font-medium truncate">{userEmail}</span>
                 </div>
               </div>
@@ -299,6 +318,23 @@ export default function DashboardLayout({ children, activeNav = 'dashboard' }) {
             <GlobalTransactionSearch />
           </div>
           <div className="flex items-center gap-4">
+            {roleLabel && (
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-bold tracking-wide ${
+                  isAdminRole
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                }`}
+                title={`Signed in as ${userName} (${roleLabel})`}
+              >
+                {isAdminRole ? (
+                  <HiOutlineShieldCheck className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <HiOutlineUser className="w-4 h-4 text-slate-600" />
+                )}
+                <span>{roleLabel}</span>
+              </div>
+            )}
             <HiOutlineBell className="w-6 h-6 text-[#111827] cursor-pointer" />
             <HiOutlineChevronDown className="w-5 h-5 text-[#111827] cursor-pointer" />
           </div>

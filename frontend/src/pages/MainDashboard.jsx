@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { api } from '../api'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
@@ -26,6 +26,85 @@ import {
 } from 'recharts'
 import DashboardLayout from '../components/DashboardLayout'
 
+function formatCompactMoney(val) {
+  const num = Number(val || 0)
+  if (Math.abs(num) >= 1000) {
+    return `$${(num / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  }
+  return `$${Math.round(num).toLocaleString('en-US')}`
+}
+
+function formatShortDate(dateStr) {
+  if (!dateStr) return '—'
+  const d = new Date(`${dateStr}T00:00:00`)
+  if (Number.isNaN(d.getTime())) return dateStr
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+function normalizeAgingBuckets(report) {
+  const buckets = report?.buckets || []
+  const byName = Object.fromEntries(buckets.map((b) => [b.name, Number(b.amount || 0)]))
+  const raw = [
+    { key: 'Current', label: 'Current', amount: byName['Current'] || 0 },
+    { key: '1-30d', label: '1-30d', amount: byName['1-30 Days'] || 0 },
+    { key: '31-60d', label: '31-60d', amount: byName['31-60 Days'] || 0 },
+    {
+      key: '60+d',
+      label: '60+d',
+      amount: (byName['61-90 Days'] || 0) + (byName['90+ Days'] || 0),
+    },
+  ]
+  const total = Number(report?.totalAmount ?? raw.reduce((s, b) => s + b.amount, 0))
+  return {
+    total,
+    buckets: raw.map((b) => ({
+      ...b,
+      pct: total > 0 ? Math.round((b.amount / total) * 100) : 0,
+    })),
+  }
+}
+
+function mapBankLedgerEntries(entries = []) {
+  return [...entries]
+    .filter((r) => r.payee !== 'Void Payment' && !(r.refNo || '').startsWith('VOID-JE-PAY-'))
+    .sort((a, b) => {
+      const dateCmp = (b.date || '').localeCompare(a.date || '')
+      if (dateCmp !== 0) return dateCmp
+      return (Number(b.id) || 0) - (Number(a.id) || 0)
+    })
+    .slice(0, 4)
+    .map((r) => {
+      const isDeposit = Number(r.deposit || 0) > 0
+      const amount = isDeposit ? Number(r.deposit || 0) : Number(r.payment || 0)
+      const route = r.paymentId
+        ? r.paymentDocType === 'Bill'
+          ? `/bill/payment/edit/${r.paymentId}`
+          : `/payment/edit/${r.paymentId}`
+        : '/bank'
+
+      return {
+        id: `ledger-${r.id}`,
+        date: r.date,
+        description: r.memo || r.refNo || r.payee || 'Bank Transaction',
+        category: r.payee || r.refType || 'Bank Ledger',
+        amount,
+        isPositive: isDeposit,
+        status: isDeposit ? 'Reconciled' : 'Paid',
+        route,
+      }
+    })
+}
+
+const AR_COLORS = ['#0F766E', '#5E9E96', '#9BA9B8', '#E2E8F0']
+const AP_COLORS = ['#7B8FA6', '#A3B1C2', '#CBD5E1', '#E2E8F0']
+
+const STATUS_BADGE_STYLES = {
+  Reconciled: 'bg-emerald-50 text-emerald-700 border border-emerald-200/70',
+  Paid: 'bg-slate-100 text-slate-600 border border-slate-200/70',
+  Pending: 'bg-amber-50 text-amber-700 border border-amber-200/70',
+  Overdue: 'bg-rose-50 text-rose-700 border border-rose-200/70',
+}
+
 function CustomTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null
   return (
@@ -49,6 +128,11 @@ export default function MainDashboard() {
   const { idToken: token } = useAuth()
 
   const [chartData, setChartData] = useState([])
+  const [chartPeriod, setChartPeriod] = useState('6M')
+  const [arAging, setArAging] = useState({ total: 0, buckets: [] })
+  const [apAging, setApAging] = useState({ total: 0, buckets: [] })
+  const [recentActivity, setRecentActivity] = useState([])
+  const [widgetsLoading, setWidgetsLoading] = useState(true)
   const [summaryCards, setSummaryCards] = useState([
     { label: 'Total Income', amount: '$0', trend: 'Loading...', trendUp: true, gradient: 'from-emerald-500 to-teal-600', icon: HiOutlineArrowTrendingUp, iconBg: 'bg-emerald-500/10 text-emerald-600' },
     { label: 'Total Expenses', amount: '$0', trend: 'Loading...', trendUp: true, gradient: 'from-rose-500 to-pink-600', icon: HiOutlineArrowTrendingDown, iconBg: 'bg-rose-500/10 text-rose-600' },
@@ -106,8 +190,26 @@ export default function MainDashboard() {
           { label: 'Bank Balance', amount: formatMoney(bankBalance), trend: 'Current standing', trendUp: true, gradient: 'from-blue-500 to-indigo-600', icon: HiOutlineBanknotes, iconBg: 'bg-blue-500/10 text-blue-600' },
           { label: 'Overdue Bills', amount: String(overdueCount), trend: overdueCount > 0 ? `${overdueCount} bills need attention` : 'All caught up', trendUp: false, highlight: overdueCount > 0, gradient: 'from-amber-500 to-orange-600', icon: HiOutlineExclamationTriangle, iconBg: 'bg-amber-500/10 text-amber-600' },
         ])
+
+        const [arRes, apRes, ledgerRes] = await Promise.allSettled([
+          api('/api/reports/ar-aging', { token }),
+          api('/api/reports/ap-aging', { token }),
+          api('/account/bank/ledger', { token }),
+        ])
+
+        if (arRes.status === 'fulfilled') {
+          setArAging(normalizeAgingBuckets(arRes.value))
+        }
+        if (apRes.status === 'fulfilled') {
+          setApAging(normalizeAgingBuckets(apRes.value))
+        }
+        if (ledgerRes.status === 'fulfilled') {
+          setRecentActivity(mapBankLedgerEntries(ledgerRes.value || []))
+        }
       } catch (err) {
         console.error(err)
+      } finally {
+        setWidgetsLoading(false)
       }
     }
     loadDashboard()
@@ -120,6 +222,13 @@ export default function MainDashboard() {
   ]
 
   const quickQuestions = ["What's my cash runway?", 'Show Q4 expenses', 'Tax filing checklist']
+
+  const visibleChartData = useMemo(() => {
+    if (chartPeriod === '3M') return chartData.slice(-3)
+    if (chartPeriod === '6M') return chartData.slice(-6)
+    if (chartPeriod === '1Y') return chartData.slice(-12)
+    return chartData
+  }, [chartData, chartPeriod])
 
   const today = new Date()
   const greeting = today.getHours() < 12 ? 'Good morning' : today.getHours() < 17 ? 'Good afternoon' : 'Good evening'
@@ -249,12 +358,16 @@ export default function MainDashboard() {
             <div className="flex items-center justify-between mb-6 gap-3">
               <h2 className="text-[#111827] text-[22px] font-bold">Profit & Loss Overview</h2>
               <div className="flex items-center gap-1 rounded-xl bg-[#F3F4F6] p-1">
-                {['3M', '6M', '1Y', 'All'].map((period, index) => (
+                {['3M', '6M', '1Y', 'All'].map((period) => (
                   <button
                     type="button"
                     key={period}
-                    className={`px-4 py-2 rounded-lg text-[13px] font-semibold transition-all ${index === 1 ? 'bg-white text-emerald-700 shadow-sm' : 'text-[#64748B] hover:text-[#111827]'
-                      }`}
+                    onClick={() => setChartPeriod(period)}
+                    className={`px-4 py-2 rounded-lg text-[13px] font-semibold transition-all cursor-pointer ${
+                      chartPeriod === period
+                        ? 'bg-white text-emerald-700 shadow-sm'
+                        : 'text-[#64748B] hover:text-[#111827]'
+                    }`}
                   >
                     {period}
                   </button>
@@ -263,7 +376,7 @@ export default function MainDashboard() {
             </div>
 
             <ResponsiveContainer width="100%" height={320}>
-              <AreaChart data={chartData}>
+              <AreaChart data={visibleChartData}>
                 <defs>
                   <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#0F766E" stopOpacity={0.15} />
@@ -275,7 +388,14 @@ export default function MainDashboard() {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#F3F4F6" vertical={false} />
-                <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} />
+                <XAxis
+                  dataKey="month"
+                  axisLine={false}
+                  tickLine={false}
+                  padding={{ left: 12, right: 12 }}
+                  interval={visibleChartData.length <= 26 ? 0 : 'preserveStartEnd'}
+                  tick={{ fill: '#6B7280', fontSize: 12 }}
+                />
                 <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} tickFormatter={(v) => `$${v / 1000}k`} />
                 <Tooltip content={<CustomTooltip />} />
                 <Area type="monotone" dataKey="revenue" stroke="#0F766E" strokeWidth={2.5} fill="url(#revGrad)" dot={{ fill: '#0F766E', r: 4, strokeWidth: 2, stroke: '#fff' }} activeDot={{ r: 6, strokeWidth: 2, stroke: '#fff' }} />
@@ -336,6 +456,154 @@ export default function MainDashboard() {
             </div>
           </div>
           */}
+        </div>
+
+        {/* AR/AP Aging & Recent Ledger Activity */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* AR/AP Aging */}
+          <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm">
+            <div className="mb-5">
+              <h2 className="text-[#111827] text-[18px] font-bold">AR/AP Aging</h2>
+              <p className="mt-0.5 text-[13px] font-medium text-[#6B7280] tabular-nums">
+                Total AR: ${Math.round(arAging.total).toLocaleString('en-US')} · Total AP: ${Math.round(apAging.total).toLocaleString('en-US')}
+              </p>
+            </div>
+
+            {widgetsLoading ? (
+              <div className="space-y-5">
+                <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {[
+                  { title: 'Receivables', data: arAging, colors: AR_COLORS, showAmount: true },
+                  { title: 'Payables', data: apAging, colors: AP_COLORS, showAmount: false },
+                ].map((section) => {
+                  const nonZeroBuckets = section.data.buckets.filter((b) => b.amount > 0)
+                  return (
+                    <div key={section.title}>
+                      <div className="text-[14px] font-semibold text-[#111827] mb-2">{section.title}</div>
+                      <div className="h-3.5 w-full flex items-center gap-0.5 rounded-full overflow-hidden bg-[#F3F4F6]">
+                        {section.data.total > 0 ? (
+                          nonZeroBuckets.map((bucket) => {
+                            const colorIdx = section.data.buckets.findIndex((b) => b.key === bucket.key)
+                            const widthPct = (bucket.amount / section.data.total) * 100
+                            return (
+                              <div
+                                key={bucket.key}
+                                className="h-full transition-all duration-300 first:rounded-l-full last:rounded-r-full"
+                                style={{
+                                  width: `${widthPct}%`,
+                                  backgroundColor: section.colors[colorIdx],
+                                }}
+                                title={`${bucket.label}: ${bucket.pct}% ($${bucket.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`}
+                              />
+                            )
+                          })
+                        ) : (
+                          <div className="h-full w-full rounded-full bg-[#F3F4F6]" />
+                        )}
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-[#4B5563]">
+                        {section.data.buckets.map((bucket, idx) => (
+                          <div key={bucket.key} className="inline-flex items-center gap-1.5 tabular-nums">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: section.colors[idx] }}
+                            />
+                            <span>
+                              {bucket.label}: {bucket.pct}%
+                              {section.showAmount ? ` (${formatCompactMoney(bucket.amount)})` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Recent Ledger Activity */}
+          <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm flex flex-col">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-[#111827] text-[18px] font-bold">Recent Ledger Activity</h2>
+              <button
+                type="button"
+                onClick={() => navigate('/bank')}
+                className="text-[13px] font-semibold text-[#0F766E] hover:text-[#0D655E] hover:underline cursor-pointer"
+              >
+                View All
+              </button>
+            </div>
+
+            {widgetsLoading ? (
+              <div className="space-y-3">
+                {[...Array(4)].map((_, i) => (
+                  <div key={i} className="h-10 rounded-lg bg-slate-100 animate-pulse" />
+                ))}
+              </div>
+            ) : recentActivity.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center py-10 text-[13px] text-[#6B7280]">
+                No recent ledger activity yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
+                      <th className="pb-2.5 pr-3 font-semibold">Date</th>
+                      <th className="pb-2.5 pr-3 font-semibold">Description</th>
+                      <th className="pb-2.5 pr-3 font-semibold">Category</th>
+                      <th className="pb-2.5 pr-3 font-semibold text-right">Amount</th>
+                      <th className="pb-2.5 pl-2 font-semibold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F3F4F6]">
+                    {recentActivity.map((row) => (
+                      <tr
+                        key={row.id}
+                        onClick={() => row.route && navigate(row.route)}
+                        className="group hover:bg-[#F9FAFB] transition-colors cursor-pointer"
+                      >
+                        <td className="py-3 pr-3 text-[13px] text-[#4B5563] whitespace-nowrap">
+                          {formatShortDate(row.date)}
+                        </td>
+                        <td className="py-3 pr-3 text-[13px] font-medium text-[#111827] max-w-[160px] truncate">
+                          {row.description}
+                        </td>
+                        <td className="py-3 pr-3 text-[13px] text-[#4B5563] max-w-[140px] truncate">
+                          {row.category}
+                        </td>
+                        <td
+                          className={`py-3 pr-3 text-[13px] font-semibold tabular-nums text-right whitespace-nowrap ${
+                            row.isPositive ? 'text-[#0F766E]' : 'text-[#111827]'
+                          }`}
+                        >
+                          {row.isPositive ? '+' : '-'}$
+                          {Math.abs(row.amount).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </td>
+                        <td className="py-3 pl-2 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              STATUS_BADGE_STYLES[row.status] || STATUS_BADGE_STYLES.Pending
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </DashboardLayout>

@@ -116,7 +116,13 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Override
     public List<Invoice> getInvoicesByCustomerId(Long customerId) {
         Long companyId = SecurityUtils.requireCompanyId();
-        return invoiceRepo.findAllByCompanyIdAndCustomer_Id(companyId, customerId);
+        List<Invoice> invoices = invoiceRepo.findAllByCompanyIdAndCustomer_Id(companyId, customerId);
+        if (SecurityUtils.isStaff()) {
+            return invoices.stream()
+                    .filter(inv -> inv.getStatus() != TransactionStatus.VOIDED)
+                    .toList();
+        }
+        return invoices;
     }
 
     @Override

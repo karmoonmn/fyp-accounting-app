@@ -1203,14 +1203,16 @@ export default function Settings() {
                                   >
                                     <HiOutlinePencil className="w-4.5 h-4.5" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteContact('customers', c.id)}
-                                    className="p-1 text-[#B91C1C] hover:bg-red-50 rounded cursor-pointer"
-                                    title="Delete customer"
-                                  >
-                                    <HiOutlineTrash className="w-4.5 h-4.5" />
-                                  </button>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteContact('customers', c.id)}
+                                      className="p-1 text-[#B91C1C] hover:bg-red-50 rounded cursor-pointer"
+                                      title="Delete customer"
+                                    >
+                                      <HiOutlineTrash className="w-4.5 h-4.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -1258,14 +1260,16 @@ export default function Settings() {
                                   >
                                     <HiOutlinePencil className="w-4.5 h-4.5" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteContact('suppliers', s.id)}
-                                    className="p-1 text-[#B91C1C] hover:bg-red-50 rounded cursor-pointer"
-                                    title="Delete supplier"
-                                  >
-                                    <HiOutlineTrash className="w-4.5 h-4.5" />
-                                  </button>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteContact('suppliers', s.id)}
+                                      className="p-1 text-[#B91C1C] hover:bg-red-50 rounded cursor-pointer"
+                                      title="Delete supplier"
+                                    >
+                                      <HiOutlineTrash className="w-4.5 h-4.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>

@@ -28,16 +28,24 @@ public class TransactionSpecification {
             predicates.add(cb.equal(root.get("company").get("id"), companyId));
 
             if (SecurityUtils.isStaff()) {
+                predicates.add(cb.isNull(root.get("voidedAt")));
+                predicates.add(cb.or(
+                        cb.isNull(root.get("docNumber")),
+                        cb.notLike(cb.upper(root.get("docNumber")), "VOID-JE-%")
+                ));
                 Predicate invoiceNotVoided = cb.notEqual(cb.treat(root, Invoice.class).get("status"), TransactionStatus.VOIDED);
                 Predicate billNotVoided = cb.notEqual(cb.treat(root, Bill.class).get("status"), TransactionStatus.VOIDED);
-                Predicate isNotInvoiceOrBill = cb.and(
+                Predicate paymentNotVoided = cb.isNull(root.get("voidedAt"));
+                Predicate isOtherTransaction = cb.and(
                         cb.notEqual(root.type(), Invoice.class),
-                        cb.notEqual(root.type(), Bill.class)
+                        cb.notEqual(root.type(), Bill.class),
+                        cb.notEqual(root.type(), Payment.class)
                 );
                 predicates.add(cb.or(
                         cb.and(cb.equal(root.type(), Invoice.class), invoiceNotVoided),
                         cb.and(cb.equal(root.type(), Bill.class), billNotVoided),
-                        isNotInvoiceOrBill
+                        cb.and(cb.equal(root.type(), Payment.class), paymentNotVoided),
+                        isOtherTransaction
                 ));
             }
 

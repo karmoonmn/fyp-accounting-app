@@ -414,7 +414,7 @@ async def invoice_agent(state: AgentState) -> dict[str, Any]:
         )
 
         rows = "\n".join(
-            f"  • {_cell(li.description)} — {li.quantity} × ${li.unit_price:,.2f} = **${li.amount:,.2f}**"
+            f"- {_cell(li.description)} — {li.quantity} × ${li.unit_price:,.2f} = **${li.amount:,.2f}**"
             for li in line_items
         )
 
@@ -472,7 +472,7 @@ def _format_invoice_list(invoices: list[dict]) -> str:
         status = inv.get("status", "UNKNOWN")
         total = inv.get("totalAmt", 0)
         lines.append(
-            f"• **#{inv.get('docNumber', inv['id'])}** — "
+            f"- **#{inv.get('docNumber', inv['id'])}** — "
             f"${float(total):,.2f} — {status} — {inv.get('txnDate', 'N/A')}"
         )
     if len(invoices) > 20:

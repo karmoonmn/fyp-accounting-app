@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { api } from '../../api'
 import { useAuth } from '../../context/AuthContext'
 import { FaPrint, FaDownload } from 'react-icons/fa'
@@ -7,6 +7,7 @@ import { exportForecastPdf } from '../../utils/pdfReport'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from 'recharts'
 import {
   HiOutlineArrowTrendingUp,
+  HiOutlineMagnifyingGlass,
 } from 'react-icons/hi2'
 
 const formatMoney = (val) => {
@@ -93,14 +94,53 @@ const FALLBACK_FORECAST_DATA = {
     { month: 'Dec 2026', revenue: 65200, expenses: 39800, lowerRevenueBound: 57800, upperRevenueBound: 72600 }
   ],
   projectedIncomeByCategory: [
-    { name: "Consulting & Services", value: 18500 },
-    { name: "Software License Renewals", value: 33600 }
+    {
+      name: 'SaaS Subscription Revenue',
+      type: 'revenue',
+      value: 371500,
+      historicalAvg: 342800,
+      nextMonthForecast: 371500,
+      trend: [318000, 325000, 336000, 344000, 359000, 371500],
+      variancePct: 8.4,
+    },
+    {
+      name: 'Enterprise Services',
+      type: 'revenue',
+      value: 148200,
+      historicalAvg: 139650,
+      nextMonthForecast: 148200,
+      trend: [132000, 134500, 137000, 139000, 143800, 148200],
+      variancePct: 6.1,
+    },
   ],
   projectedExpenseByCategory: [
-    { name: "Salaries & Wages", value: 19500 },
-    { name: "Cloud & Infrastructure", value: 4200 },
-    { name: "Office Rent", value: 3200 },
-    { name: "Sales & Marketing", value: 4700 }
+    {
+      name: 'Cloud Infrastructure (AWS)',
+      type: 'expense',
+      value: 91400,
+      historicalAvg: 84200,
+      nextMonthForecast: 91400,
+      trend: [79000, 81000, 83500, 86200, 88900, 91400],
+      variancePct: 8.6,
+    },
+    {
+      name: 'Payroll & Benefits',
+      type: 'expense',
+      value: 204000,
+      historicalAvg: 198500,
+      nextMonthForecast: 204000,
+      trend: [195000, 196500, 198000, 199500, 201800, 204000],
+      variancePct: 2.8,
+    },
+    {
+      name: 'Sales & Marketing',
+      type: 'expense',
+      value: 4700,
+      historicalAvg: 4350,
+      nextMonthForecast: 4700,
+      trend: [4100, 4200, 4300, 4400, 4550, 4700],
+      variancePct: 8.0,
+    },
   ]
 }
 
@@ -205,6 +245,30 @@ function buildFallbackForPeriod(period, horizon) {
   return { ...FALLBACK_FORECAST_DATA, historicalData: hist, forecastData: fcast }
 }
 
+function TrendSparkline({ values = [], color = '#0F766E' }) {
+  const pts = values.length >= 2 ? values : [0, 0]
+  const min = Math.min(...pts)
+  const max = Math.max(...pts)
+  const span = max - min || 1
+  const w = 64
+  const h = 22
+  const padY = 3
+  const coords = pts.map((v, i) => {
+    const x = (i / (pts.length - 1)) * w
+    const y = h - padY - ((v - min) / span) * (h - padY * 2)
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  })
+  const linePath = `M ${coords.join(' L ')}`
+  const areaPath = `${linePath} L ${w},${h} L 0,${h} Z`
+
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="shrink-0 overflow-visible">
+      <path d={areaPath} fill={color} fillOpacity="0.12" />
+      <path d={linePath} fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 export default function ForecastingDashboard() {
   const { idToken: token } = useAuth()
   const [data, setData] = useState(null)
@@ -212,6 +276,8 @@ export default function ForecastingDashboard() {
   const [error, setError] = useState(null)
   const [period, setPeriod] = useState('monthly')
   const [horizon, setHorizon] = useState(6)
+  const [categorySearch, setCategorySearch] = useState('')
+  const [showAllCategories, setShowAllCategories] = useState(false)
 
   const activeConfig = PERIOD_CONFIG[period] || PERIOD_CONFIG.monthly
 
@@ -280,6 +346,34 @@ export default function ForecastingDashboard() {
   const avgForecastRev = activeForecasts.reduce((acc, curr) => acc + (curr.revenue || 0), 0) / Math.max(1, activeForecasts.length)
   const avgForecastExp = activeForecasts.reduce((acc, curr) => acc + (curr.expenses || 0), 0) / Math.max(1, activeForecasts.length)
   const projectedNetProfit = avgForecastRev - avgForecastExp
+
+  const categoryRows = useMemo(() => {
+    const incomeCats = (data?.raw.projectedIncomeByCategory || []).map((c) => ({ ...c, type: c.type || 'revenue' }))
+    const expenseCats = (data?.raw.projectedExpenseByCategory || []).map((c) => ({ ...c, type: c.type || 'expense' }))
+    const merged = [...incomeCats, ...expenseCats].map((c) => {
+      const histAvg = Number(c.historicalAvg ?? c.value ?? 0)
+      const nextFc = Number(c.nextMonthForecast ?? c.value ?? 0)
+      const variance =
+        c.variancePct != null
+          ? Number(c.variancePct)
+          : histAvg > 0
+            ? Number((((nextFc - histAvg) / histAvg) * 100).toFixed(1))
+            : 0
+      const trend = Array.isArray(c.trend) && c.trend.length >= 2 ? c.trend : [histAvg, nextFc]
+      return {
+        name: c.name || 'Uncategorized',
+        type: c.type,
+        historicalAvg: histAvg,
+        nextMonthForecast: nextFc,
+        trend,
+        variancePct: variance,
+      }
+    })
+    const q = categorySearch.trim().toLowerCase()
+    return q ? merged.filter((r) => r.name.toLowerCase().includes(q)) : merged
+  }, [data, categorySearch])
+
+  const visibleCategoryRows = showAllCategories ? categoryRows : categoryRows.slice(0, 4)
 
   const handleExportCsv = () => {
     if (!data?.raw) return
@@ -577,6 +671,98 @@ export default function ForecastingDashboard() {
                         </tr>
                       )
                     })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Category-Level Forecast */}
+            <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs">
+              <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h4 className="text-[16px] font-bold text-[#111827]">
+                  Category-Level Forecast
+                </h4>
+                <div className="flex items-center gap-4">
+                  <div className="relative">
+                    <HiOutlineMagnifyingGlass className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={categorySearch}
+                      onChange={(e) => setCategorySearch(e.target.value)}
+                      placeholder="Search"
+                      className="w-44 sm:w-52 h-9 pl-9 pr-3 text-[13px] text-[#111827] placeholder-slate-400 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-colors"
+                    />
+                  </div>
+                  {categoryRows.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCategories((v) => !v)}
+                      className="text-[13px] font-semibold text-[#111827] hover:text-cyan-700 whitespace-nowrap cursor-pointer transition-colors"
+                    >
+                      {showAllCategories ? 'Show Top 4' : 'View All Categories'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[12px] font-medium text-[#6B7280]">
+                      <th className="py-3 px-6 font-medium">Account Name</th>
+                      <th className="py-3 px-4 font-medium text-right">Historical Avg</th>
+                      <th className="py-3 px-4 font-medium text-right">Next Month Forecast</th>
+                      <th className="py-3 px-4 font-medium">6-Month Trend</th>
+                      <th className="py-3 px-6 font-medium text-right">Variance %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-[13px]">
+                    {visibleCategoryRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 px-6 text-center text-slate-500">
+                          No matching categories found.
+                        </td>
+                      </tr>
+                    ) : (
+                      visibleCategoryRows.map((row) => {
+                        const pct = row.variancePct
+                        const isFlat = Math.abs(pct) < 5
+                        const isExpenseSurge = row.type === 'expense' && pct >= 5
+                        const sparkColor = isFlat ? '#64748B' : isExpenseSurge ? '#D97706' : '#0F766E'
+                        const badgeClass = isFlat
+                          ? 'bg-slate-100 text-slate-600'
+                          : isExpenseSurge
+                            ? 'bg-amber-50 text-amber-700'
+                            : pct < 0
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-emerald-50 text-emerald-700'
+                        const arrow = isFlat ? '→' : pct >= 0 ? '↑' : '↓'
+                        const sign = pct >= 0 ? '+' : ''
+
+                        return (
+                          <tr key={row.name} className="hover:bg-slate-50/70 transition-colors">
+                            <td className="py-3.5 px-6 font-medium text-[#111827]">{row.name}</td>
+                            <td className="py-3.5 px-4 text-right tabular-nums text-[#374151]">
+                              ${Math.round(row.historicalAvg).toLocaleString('en-US')}
+                            </td>
+                            <td className="py-3.5 px-4 text-right tabular-nums font-semibold text-[#111827]">
+                              ${Math.round(row.nextMonthForecast).toLocaleString('en-US')}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-3">
+                                <TrendSparkline values={row.trend} color={sparkColor} />
+                                <span className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${badgeClass}`}>
+                                  {sign}{pct.toFixed(1)}% {arrow}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-6 text-right tabular-nums font-medium text-[#111827]">
+                              {sign}{pct.toFixed(1)}%
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>

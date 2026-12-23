@@ -5,7 +5,9 @@ import com.example.Accounting.model.Company;
 import com.example.Accounting.model.Customer;
 import com.example.Accounting.repo.CompanyRepo;
 import com.example.Accounting.repo.CustomerRepo;
+import com.example.Accounting.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -57,6 +59,9 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     public void deleteCustomer(Long id, Long companyId) {
+        if (SecurityUtils.isStaff()) {
+            throw new AccessDeniedException("Only Admin can delete customers.");
+        }
         Customer customer = getCustomerById(id, companyId);
         customerRepo.delete(customer);
     }

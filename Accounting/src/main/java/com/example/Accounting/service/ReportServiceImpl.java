@@ -513,15 +513,46 @@ public class ReportServiceImpl implements ReportService {
 
             ForecastMlClient.MlPredictResponse res = forecastMlClient.predict(req);
             BigDecimal projectedValue = fallbackTotal;
+            BigDecimal nextPeriodForecast = BigDecimal.ZERO;
             if (res != null && res.getPredictions() != null && !res.getPredictions().isEmpty()) {
                 projectedValue = res.getPredictions().stream()
                         .map(p -> p.getPredictedAmount() != null ? p.getPredictedAmount() : BigDecimal.ZERO)
                         .reduce(BigDecimal.ZERO, BigDecimal::add);
+                BigDecimal firstPred = res.getPredictions().get(0).getPredictedAmount();
+                nextPeriodForecast = firstPred != null ? firstPred : BigDecimal.ZERO;
+            }
+
+            int historySize = catHistory.size();
+            BigDecimal historicalAvg = historySize > 0
+                    ? fallbackTotal.divide(BigDecimal.valueOf(historySize), 2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO;
+            if (res == null || res.getPredictions() == null || res.getPredictions().isEmpty()) {
+                nextPeriodForecast = historicalAvg;
+            }
+
+            List<Double> trend = new ArrayList<>();
+            int startIdx = Math.max(0, historySize - 6);
+            for (int i = startIdx; i < historySize; i++) {
+                trend.add(((Number) catHistory.get(i).get("amount")).doubleValue());
+            }
+
+            double variancePct = 0.0;
+            if (historicalAvg.compareTo(BigDecimal.ZERO) > 0) {
+                variancePct = nextPeriodForecast.subtract(historicalAvg)
+                        .divide(historicalAvg, 4, RoundingMode.HALF_UP)
+                        .multiply(BigDecimal.valueOf(100))
+                        .setScale(1, RoundingMode.HALF_UP)
+                        .doubleValue();
             }
 
             Map<String, Object> item = new HashMap<>();
             item.put("name", entry.getKey());
+            item.put("type", forecastType);
             item.put("value", projectedValue);
+            item.put("historicalAvg", historicalAvg);
+            item.put("nextMonthForecast", nextPeriodForecast);
+            item.put("trend", trend);
+            item.put("variancePct", variancePct);
             result.add(item);
         }
         return result;

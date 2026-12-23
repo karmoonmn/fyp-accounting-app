@@ -77,7 +77,7 @@ async def validation_agent(state: AgentState) -> dict[str, Any]:
     if errors:
         error_msg = (
             "⚠️ **Validation Issues Found:**\n\n"
-            + "\n".join(f"• {e}" for e in errors)
+            + "\n".join(f"- {e}" for e in errors)
             + "\n\nPlease provide the missing information."
         )
         logger.warning("Validation failed: %s", errors)

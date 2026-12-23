@@ -345,7 +345,7 @@ export default function BillsList() {
     try {
       const token = await getFreshToken()
       if (!token) return
-      const refNo = 'PAY-' + Math.floor(10000 + Math.random() * 90000)
+      const refNo = 'PV-' + Math.floor(10000 + Math.random() * 90000)
       await api('/bill/payment', {
         method: 'POST',
         token,

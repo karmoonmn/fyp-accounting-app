@@ -41,6 +41,7 @@ const TYPE_OPTIONS = [
 export default function BankAccountHistory() {
   const navigate = useNavigate()
   const { me, meError, getFreshToken } = useAuth()
+  const isAdmin = me?.role === 'ADMIN' || me?.role === 'SUPER_ADMIN'
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -62,7 +63,12 @@ export default function BankAccountHistory() {
           if (!token || cancelled) return
           const data = await api('/account/bank/ledger', { token })
           if (!cancelled) {
-            setRows(data || [])
+            const list = data || []
+            setRows(
+              isAdmin
+                ? list
+                : list.filter((r) => r.payee !== 'Void Payment' && !(r.refNo || '').startsWith('VOID-JE-PAY-'))
+            )
           }
         } catch (err) {
           if (!cancelled) {
@@ -77,7 +83,7 @@ export default function BankAccountHistory() {
     return () => {
       cancelled = true
     }
-  }, [me, meError, getFreshToken])
+  }, [me, meError, getFreshToken, isAdmin])
 
   const stats = useMemo(() => {
     const totalDeposits = rows.reduce((s, r) => s + (r.deposit || 0), 0)
@@ -295,7 +301,7 @@ export default function BankAccountHistory() {
                           </button>
                         )}
                       </div>
-                      {TYPE_OPTIONS.filter((o) => o.key !== 'all').map((opt) => (
+                      {TYPE_OPTIONS.filter((o) => o.key !== 'all' && (isAdmin || o.key !== 'Void Payment')).map((opt) => (
                         <label
                           key={opt.key}
                           className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-[#374151] hover:bg-[#F9FAFB]"
@@ -322,7 +328,7 @@ export default function BankAccountHistory() {
                   )}
                 </div>
 
-                {TYPE_OPTIONS.map((opt) => {
+                {TYPE_OPTIONS.filter((opt) => isAdmin || opt.key !== 'Void Payment').map((opt) => {
                   const isSelected = opt.key === 'all' ? selectedTypes.size === 0 : selectedTypes.has(opt.key)
                   const count = opt.key === 'all' ? rows.length : rows.filter((r) => r.payee === opt.key).length
                   return (

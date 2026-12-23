@@ -12,6 +12,7 @@ import {
 export default function SupplierList() {
   const navigate = useNavigate()
   const { me, meError, getFreshToken } = useAuth()
+  const isAdmin = me?.role === 'ADMIN' || me?.role === 'SUPER_ADMIN'
   const [suppliers, setSuppliers] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -184,13 +185,15 @@ export default function SupplierList() {
                           >
                             Edit
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(row.id)}
-                            className="font-semibold text-[#B91C1C] hover:underline"
-                          >
-                            Delete
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(row.id)}
+                              className="font-semibold text-[#B91C1C] hover:underline"
+                            >
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

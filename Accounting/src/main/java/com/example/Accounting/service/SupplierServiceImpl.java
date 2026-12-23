@@ -5,7 +5,9 @@ import com.example.Accounting.model.Company;
 import com.example.Accounting.model.Supplier;
 import com.example.Accounting.repo.CompanyRepo;
 import com.example.Accounting.repo.SupplierRepo;
+import com.example.Accounting.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -58,6 +60,9 @@ public class SupplierServiceImpl implements SupplierService {
 
     @Override
     public void deleteSupplier(Long id, Long companyId) {
+        if (SecurityUtils.isStaff()) {
+            throw new AccessDeniedException("Only Admin can delete suppliers.");
+        }
         Supplier supplier = supplierRepo.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new RuntimeException("Supplier not found"));
         supplierRepo.delete(supplier);

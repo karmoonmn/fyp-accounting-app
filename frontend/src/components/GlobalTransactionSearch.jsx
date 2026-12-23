@@ -49,7 +49,8 @@ export default function GlobalTransactionSearch() {
                 t.docNumber.startsWith('JE-BILL-') ||
                 t.docNumber.startsWith('JE-INVOICE-') ||
                 t.docNumber.startsWith('JE-PAY-') ||
-                t.docNumber.startsWith('JE-RCV-')
+                t.docNumber.startsWith('JE-RCV-') ||
+                t.docNumber.startsWith('VOID-JE-')
               )) {
                 return false
               }

@@ -153,7 +153,9 @@ export default function Dashboard() {
               <p className="muted">Loading…</p>
             ) : (
               <p className="muted">
-                Page {txPage.number + 1} of {txPage.totalPages} — {txPage.totalElements} total (invoices,
+                Page {(txPage.page?.number ?? txPage.number ?? 0) + 1} of{' '}
+                {txPage.page?.totalPages ?? txPage.totalPages ?? 1} —{' '}
+                {txPage.page?.totalElements ?? txPage.totalElements ?? 0} total (invoices,
                 bills, journal entries for your company).
               </p>
             )}

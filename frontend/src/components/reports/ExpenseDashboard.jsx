@@ -80,6 +80,14 @@ export default function ExpenseDashboard() {
 
   const allCategories = [...new Set(data?.expenseByCategory?.map(c => c.accountName) || [])]
 
+  const normalizedMonthlyTrends = (data?.monthlyTrends || []).map(trend => {
+    const filled = { ...trend }
+    allCategories.forEach(cat => {
+      if (filled[cat] == null) filled[cat] = 0
+    })
+    return filled
+  })
+
   const handleExportCsv = () => {
     if (!data) return
     const headers = ['Category', 'Annual Expense (USD)', 'Percentage of Total']
@@ -229,7 +237,7 @@ export default function ExpenseDashboard() {
               <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wider mb-5">Monthly Trends</h3>
               <div className="h-96">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={data.monthlyTrends} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
+                  <LineChart data={normalizedMonthlyTrends} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis
                       dataKey="month"

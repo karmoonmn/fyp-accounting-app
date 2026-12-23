@@ -236,7 +236,7 @@ export default function CreateBill() {
       const method = isEdit ? 'PUT' : 'POST'
       const saved = await api(url, { method, token, body: payload })
       // Immediately record full payment for this bill
-      const refNo = 'PAY-' + Math.floor(10000 + Math.random() * 90000)
+      const refNo = 'PV-' + Math.floor(10000 + Math.random() * 90000)
       await api('/bill/payment', {
         method: 'POST',
         token,

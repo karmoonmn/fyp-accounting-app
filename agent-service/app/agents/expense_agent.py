@@ -245,9 +245,9 @@ async def expense_agent(state: AgentState) -> dict[str, Any]:
         confirmation_msg = (
             f"I've prepared this expense for you:\n\n"
             f"**{proposed.summary}**\n\n"
-            f"Line items:\n"
+            f"Line items:\n\n"
             + "\n".join(
-                f"  • {li.description} ({li.account_name}) — ${li.amount:,.2f}"
+                f"- {li.description} ({li.account_name}) — ${li.amount:,.2f}"
                 for li in line_items
             )
             + f"\n\n**Total: ${total:,.2f}**\n\n"
@@ -319,7 +319,7 @@ def _format_bill_list(bills: list[dict]) -> str:
         status = b.get("status", "UNKNOWN")
         total = b.get("totalAmt", 0)
         lines.append(
-            f"• **#{b.get('docNumber', b['id'])}** — "
+            f"- **#{b.get('docNumber', b['id'])}** — "
             f"${float(total):,.2f} — {status} — {b.get('txnDate', 'N/A')}"
         )
     if len(bills) > 20:

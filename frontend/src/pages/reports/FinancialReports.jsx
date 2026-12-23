@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { Navigate } from 'react-router-dom'
 import DashboardLayout from '../../components/DashboardLayout'
+import { useAuth } from '../../context/AuthContext'
 import ProfitLossReport from '../../components/reports/ProfitLossReport'
 import BalanceSheetReport from '../../components/reports/BalanceSheetReport'
 import AgingReport from '../../components/reports/AgingReport'
@@ -15,7 +17,12 @@ import {
 } from 'react-icons/hi2'
 
 export default function FinancialReports() {
+  const { me } = useAuth()
   const [activeTab, setActiveTab] = useState('pl')
+
+  if (me && me.role !== 'ADMIN' && me.role !== 'SUPER_ADMIN') {
+    return <Navigate to="/" replace />
+  }
 
   const tabs = [
     { id: 'pl', label: 'Profit & Loss', icon: HiOutlineChartBar, activeClass: 'bg-emerald-600 text-white' },

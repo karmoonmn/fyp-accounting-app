@@ -9,6 +9,7 @@ import com.example.Accounting.request.PaymentReq;
 import com.example.Accounting.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,15 +37,24 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     public List<Payment> listPaymentsForCurrentCompany() {
         Long companyId = SecurityUtils.requireCompanyId();
-        // Assume we need a method in PaymentRepo to find by company Id
-        return paymentRepo.findAllByCompanyIdOrderByTxnDateDesc(companyId);
+        List<Payment> payments = paymentRepo.findAllByCompanyIdOrderByTxnDateDesc(companyId);
+        if (SecurityUtils.isStaff()) {
+            return payments.stream()
+                    .filter(p -> p.getVoidedAt() == null)
+                    .toList();
+        }
+        return payments;
     }
 
     @Override
     public Payment getPaymentById(Long id) {
         Long companyId = SecurityUtils.requireCompanyId();
-        return paymentRepo.findByIdAndCompanyId(id, companyId)
+        Payment payment = paymentRepo.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new AccountingException(ErrorCode.INVOICE_NOT_FOUND)); // TODO custom error
+        if (SecurityUtils.isStaff() && payment.getVoidedAt() != null) {
+            throw new AccessDeniedException("Only Admin can view voided payments.");
+        }
+        return payment;
     }
 
     @Override

@@ -118,7 +118,7 @@ export default function ChartOfAccounts() {
           : `/account?page=${page}&size=20`
         const data = await api(endpoint, { token: idToken })
         setListData(data.content || [])
-        setTotalPages(data.totalPages || 1)
+        setTotalPages(data.page?.totalPages ?? data.totalPages ?? 1)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch accounts')

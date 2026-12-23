@@ -52,6 +52,7 @@ public class AccountServiceImpl implements AccountService {
 
         List<LedgerLineDto> dtoList = new ArrayList<>();
         BigDecimal balance = BigDecimal.ZERO;
+        boolean isStaff = SecurityUtils.isStaff();
 
         for (JournalLine line : lines) {
             BigDecimal debit = line.getDebit() != null ? line.getDebit() : BigDecimal.ZERO;
@@ -60,8 +61,9 @@ public class AccountServiceImpl implements AccountService {
             balance = balance.add(debit).subtract(credit);
 
             String desc = line.getDescription() != null ? line.getDescription() : "";
+            boolean isVoidedEntry = desc.toLowerCase().startsWith("void payment");
             String displayType = desc.isEmpty() ? "Transaction" : desc;
-            if (desc.toLowerCase().startsWith("void payment")) {
+            if (isVoidedEntry) {
                 displayType = "Void Payment";
             } else if ("bill payment".equalsIgnoreCase(desc)) {
                 displayType = "Bill Payment";
@@ -84,11 +86,15 @@ public class AccountServiceImpl implements AccountService {
             if (line.getJournalEntry() != null && line.getJournalEntry().getDocNumber() != null) {
                 String docNumber = line.getJournalEntry().getDocNumber();
                 if (docNumber.startsWith("VOID-JE-PAY-")) {
+                    isVoidedEntry = true;
                     dto.setPayee("Void Payment");
                 } else if (docNumber.startsWith("JE-PAY-")) {
                     String paymentDocNumber = docNumber.substring(7);
                     Payment payment = paymentMap.get(paymentDocNumber);
                     if (payment != null) {
+                        if (payment.getVoidedAt() != null) {
+                            isVoidedEntry = true;
+                        }
                         boolean isBill = "BILL_PAYMENT".equals(payment.getPaymentType());
                         dto.setPaymentId(payment.getId());
                         dto.setPaymentDocType(isBill ? "Bill" : "Invoice");
@@ -111,7 +117,9 @@ public class AccountServiceImpl implements AccountService {
                 }
             }
 
-            dtoList.add(dto);
+            if (!isStaff || !isVoidedEntry) {
+                dtoList.add(dto);
+            }
         }
 
         return dtoList;
