@@ -29,6 +29,9 @@ public class ChatThreadMessage {
     @Column(name = "content", columnDefinition = "text")
     private String content;
 
+    @Column(name = "response_metadata", columnDefinition = "text")
+    private String responseMetadata;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

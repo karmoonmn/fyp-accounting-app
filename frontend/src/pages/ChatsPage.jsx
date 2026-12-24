@@ -40,6 +40,20 @@ function formatDate(dateStr) {
   })
 }
 
+function extractChartFromMessage(m) {
+  if (!m) return null
+  if (m.chart) return m.chart
+  const rawMeta = m.responseMetadata ?? m.response_metadata
+  if (!rawMeta) return null
+  if (typeof rawMeta === 'object') return rawMeta.chart || null
+  try {
+    const parsed = JSON.parse(rawMeta)
+    return parsed?.chart || null
+  } catch {
+    return null
+  }
+}
+
 function parseUserMessage(rawText) {
   if (!rawText) return { fileName: null, text: '' }
   const match = rawText.match(/^\[(?:Uploaded|Attached)(?: file)?:\s*([^\]]+)\]\n?([\s\S]*)$/)
@@ -504,7 +518,16 @@ export default function ChatsPage() {
 
       const aiText = data.response || 'I processed your request.'
       const tempAiId = `temp-a-${Date.now()}`
-      setMessages((prev) => [...prev, { id: tempAiId, role: 'assistant', content: aiText, createdAt: new Date().toISOString() }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: tempAiId,
+          role: 'assistant',
+          content: aiText,
+          chart: data.response_metadata?.chart || null,
+          createdAt: new Date().toISOString(),
+        },
+      ])
 
       if (data.requires_confirmation && data.proposed_action) {
         setPendingAction(data.proposed_action)
@@ -788,8 +811,8 @@ export default function ChatsPage() {
                           <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0F766E]/10 to-[#14B8A6]/10 ring-1 ring-[#0F766E]/20 shadow-sm">
                             <HiOutlineSparkles className="h-4 w-4 text-[#0F766E]" />
                           </div>
-                          <div className="max-w-[72%] rounded-2xl rounded-bl-lg bg-white px-4 py-3 text-[14px] leading-relaxed text-[#374151] shadow-sm ring-1 ring-black/[0.06]">
-                            <MarkdownMessage content={m.content} />
+                          <div className="max-w-[75%] rounded-2xl rounded-bl-lg bg-white px-4 py-3.5 text-[14px] leading-relaxed text-[#374151] shadow-sm ring-1 ring-black/[0.06]">
+                            <MarkdownMessage content={m.content} chart={extractChartFromMessage(m)} />
                           </div>
                         </div>
                       )

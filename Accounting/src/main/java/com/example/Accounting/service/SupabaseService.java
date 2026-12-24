@@ -63,10 +63,12 @@ public class SupabaseService {
                   thread_id UUID REFERENCES chat_threads(id) ON DELETE CASCADE,
                   role VARCHAR,
                   content TEXT,
+                  response_metadata TEXT,
                   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                   updated_at TIMESTAMPTZ
                 )
             """);
+            jdbcTemplate.execute("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS response_metadata TEXT");
             jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS chat_thread_memory (
                   thread_id UUID PRIMARY KEY REFERENCES chat_threads(id) ON DELETE CASCADE,
@@ -114,11 +116,22 @@ public class SupabaseService {
 
     @Transactional
     public ChatThreadMessage insertMessage(UUID threadId, String role, String content, Instant timestamp) {
+        return insertMessage(threadId, role, content, timestamp, null);
+    }
+
+    @Transactional
+    public ChatThreadMessage insertMessage(
+            UUID threadId,
+            String role,
+            String content,
+            Instant timestamp,
+            String responseMetadata) {
         Instant ts = timestamp != null ? timestamp : Instant.now();
         ChatThreadMessage msg = new ChatThreadMessage();
         msg.setThreadId(threadId);
         msg.setRole(role);
         msg.setContent(content);
+        msg.setResponseMetadata(responseMetadata);
         msg.setCreatedAt(ts);
         msg.setUpdatedAt(ts);
         return chatThreadMessageRepo.save(msg);

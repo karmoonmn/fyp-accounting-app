@@ -226,7 +226,15 @@ export default function FloatingAiChat() {
         threadIdRef.current = data.thread_id
         setThreadId(data.thread_id)
       }
-      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', text: data.response || 'I processed your request.' }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: data.response || 'I processed your request.',
+          chart: data.response_metadata?.chart || null,
+        },
+      ])
       if (data.requires_confirmation && data.proposed_action) {
         setPendingAction(data.proposed_action)
         const resolvedTid = data.thread_id || activeThreadId
@@ -433,7 +441,7 @@ export default function FloatingAiChat() {
                     <HiOutlineSparkles className="h-4 w-4 text-[#0F766E]" />
                   </div>
                   <div className="max-w-[85%] rounded-2xl rounded-bl-lg bg-white px-4 py-3 text-[14px] leading-relaxed text-[#374151] shadow-sm ring-1 ring-black/[0.06]">
-                    <MarkdownMessage content={m.text} />
+                    <MarkdownMessage content={m.text} chart={m.chart} />
                   </div>
                 </div>
               )

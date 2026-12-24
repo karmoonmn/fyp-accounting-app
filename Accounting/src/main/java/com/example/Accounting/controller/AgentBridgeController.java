@@ -199,7 +199,11 @@ public class AgentBridgeController {
 
         // 3. Insert AI message row into chat_messages
         if (aiText != null) {
-            supabaseService.insertMessage(tid, "assistant", aiText, now.plusMillis(1));
+            JsonNode metadataNode = root.get("response_metadata");
+            String metadataJson = (metadataNode != null && !metadataNode.isNull())
+                    ? objectMapper.writeValueAsString(metadataNode)
+                    : null;
+            supabaseService.insertMessage(tid, "assistant", aiText, now.plusMillis(1), metadataJson);
         }
 
         // 4. Upsert chat_thread_memory

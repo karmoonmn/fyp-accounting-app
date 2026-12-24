@@ -17,9 +17,12 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   thread_id UUID REFERENCES chat_threads(id) ON DELETE CASCADE,
   role VARCHAR,
   content TEXT,
+  response_metadata TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ
 );
+
+ALTER TABLE IF EXISTS chat_messages ADD COLUMN IF NOT EXISTS response_metadata TEXT;
 
 -- chat_thread_memory
 CREATE TABLE IF NOT EXISTS chat_thread_memory (

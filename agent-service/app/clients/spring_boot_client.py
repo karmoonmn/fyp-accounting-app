@@ -214,3 +214,14 @@ async def get_ap_aging(token: str, company_id: int) -> dict:
     r = await client.get("/api/reports/ap-aging", headers=_headers(token, company_id))
     r.raise_for_status()
     return r.json()
+
+
+async def get_forecast(months_ahead: int, period: str, token: str, company_id: int) -> dict:
+    client = _get_client()
+    r = await client.get(
+        "/api/reports/forecast",
+        params={"monthsAhead": months_ahead, "period": period},
+        headers=_headers(token, company_id),
+    )
+    r.raise_for_status()
+    return r.json()

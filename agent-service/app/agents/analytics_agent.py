@@ -24,26 +24,16 @@ from app.utils.llm_retry import invoke_with_retry
 logger = logging.getLogger(__name__)
 
 ANALYTICS_SYSTEM_PROMPT = """\
-You are a Financial Analytics Agent. You provide forecasting and
-predictive insights based on ML model predictions.
+You are a Financial Analytics Agent. Determine the forecast horizon and period
+from the user's question.
 
-When the user asks about future income, expenses, or financial
-projections, you will:
-1. Determine the forecast type (revenue or expense)
-2. Determine the time horizon (months ahead)
-3. Call the ML forecasting service
-4. Interpret the results in plain language
+Respond with JSON only:
+{
+  "months_ahead": 6,
+  "period": "monthly"
+}
 
-Respond with JSON:
-{{
-  "forecasts": [
-    {{"type": "revenue", "months_ahead": 6, "category": "Total"}},
-    {{"type": "expense", "months_ahead": 6, "category": "Total"}}
-  ]
-}}
-
-Categories for expenses: Total, Travel Expense, Payroll Expense,
-Office Expense, Operating Expense, Non-operating Expense.
+Valid periods: "monthly", "weekly", "yearly". Default months_ahead is 6, period is "monthly".
 """
 
 
@@ -52,12 +42,12 @@ def _get_model():
 
 
 async def analytics_agent(state: AgentState) -> dict[str, Any]:
-    """Generate financial forecasts using the ML service."""
+    """Generate financial forecasts using the real Spring Boot /api/reports/forecast endpoint."""
     model = _get_model()
     token = state["auth_token"]
     company_id = state["company_id"]
 
-    # Step 1: Determine what forecasts to run
+    # Step 1: Determine horizon & period from user question
     messages = prepare_messages_for_llm(
         system_prompt=ANALYTICS_SYSTEM_PROMPT,
         state_messages=state["messages"],
@@ -68,137 +58,124 @@ async def analytics_agent(state: AgentState) -> dict[str, Any]:
         call_factory=lambda: _get_model().ainvoke(messages)
     )
 
+    months_ahead = 6
+    period = "monthly"
     try:
         plan = _extract_json(response.content)
+        if isinstance(plan.get("months_ahead"), int) and 1 <= plan["months_ahead"] <= 24:
+            months_ahead = plan["months_ahead"]
+        elif isinstance(plan.get("forecasts"), list) and plan["forecasts"]:
+            m = plan["forecasts"][0].get("months_ahead")
+            if isinstance(m, int) and 1 <= m <= 24:
+                months_ahead = m
+        if plan.get("period") in ("monthly", "weekly", "yearly"):
+            period = plan["period"]
     except Exception:
-        plan = {"forecasts": [
-            {"type": "revenue", "months_ahead": 6, "category": "Total"},
-            {"type": "expense", "months_ahead": 6, "category": "Total"},
-        ]}
+        pass
 
-    # Step 2: Gather historical data from Spring Boot
-    today = date.today()
-    start = (today - timedelta(days=730)).isoformat()  # 2 years back
-    end = today.isoformat()
-
+    # Step 2: Fetch real forecast & historical data from Spring Boot (/api/reports/forecast)
     try:
-        pl_data = await spring_boot_client.get_profit_loss(start, end, token, company_id)
+        forecast_res = await spring_boot_client.get_forecast(
+            months_ahead=months_ahead,
+            period=period,
+            token=token,
+            company_id=company_id,
+        )
     except Exception as e:
-        logger.warning("Failed to get P&L for forecasting: %s", e)
-        pl_data = {}
+        logger.warning("Failed to fetch /api/reports/forecast: %s", e)
+        msg = "I couldn't retrieve the forecast from the accounting service right now. Please try again in a moment."
+        return {
+            "final_response": msg,
+            "messages": [AIMessage(content=msg)],
+            "response_metadata": {
+                **(state.get("response_metadata") or {}),
+                "tools_used": ["analytics_agent"],
+            },
+        }
 
-    # Build historical data points from revenue/expense accounts
-    historical_revenue = _extract_monthly_data(pl_data, "revenueAccounts")
-    historical_expense = _extract_monthly_data(pl_data, "expenseAccounts")
+    historical_data = forecast_res.get("historicalData") or []
+    forecast_data = (forecast_res.get("forecastData") or [])[:months_ahead]
+    if not forecast_data:
+        msg = "There isn't enough historical accounting data yet to generate an actual forecast."
+        return {
+            "final_response": msg,
+            "messages": [AIMessage(content=msg)],
+            "response_metadata": {
+                **(state.get("response_metadata") or {}),
+                "tools_used": ["analytics_agent"],
+            },
+        }
 
-    # Step 3: Call ML service for each forecast
-    results = []
-    for fc in plan.get("forecasts", []):
-        fc_type = fc.get("type", "revenue")
-        months = fc.get("months_ahead", 6)
-        category = fc.get("category", "Total")
-
-        historical = historical_revenue if fc_type == "revenue" else historical_expense
-
-        # Need at least 3 months of data
-        if len(historical) < 3:
-            # Generate synthetic baseline if not enough data
-            historical = [
-                {"month": (today - timedelta(days=30 * i)).strftime("%Y-%m"), "amount": 0}
-                for i in range(6, 0, -1)
-            ]
-
-        try:
-            prediction = await ml_client.predict(
-                company_id=str(company_id),
-                forecast_type=fc_type,
-                months_ahead=months,
-                historical_data=historical,
-                category=category,
-            )
-            results.append({
-                "type": fc_type,
-                "category": category,
-                "predictions": prediction.get("predictions", []),
-                "metrics": prediction.get("metrics", {}),
-            })
-        except Exception as e:
-            logger.warning("ML prediction failed for %s/%s: %s", fc_type, category, e)
-            results.append({
-                "type": fc_type,
-                "category": category,
-                "error": str(e),
-            })
-
-    # Step 4: Gather actual monthly totals for comparison context & synthesize
-    actual_monthly_expenses: dict[str, float] = {}
-    actual_monthly_revenue: dict[str, float] = {}
-    try:
-        bills = await spring_boot_client.list_bills(token, company_id)
-        for b in bills:
-            ym = str(b.get("txnDate") or "")[:7]
-            if ym:
-                actual_monthly_expenses[ym] = round(actual_monthly_expenses.get(ym, 0.0) + float(b.get("totalAmt") or 0), 2)
-        invoices = await spring_boot_client.list_invoices(token, company_id)
-        for inv in invoices:
-            ym = str(inv.get("txnDate") or "")[:7]
-            if ym:
-                actual_monthly_revenue[ym] = round(actual_monthly_revenue.get(ym, 0.0) + float(inv.get("totalAmt") or 0), 2)
-    except Exception as e:
-        logger.warning("Failed to fetch actual monthly totals for analytics synthesis: %s", e)
-
+    # Step 3: Synthesize using ONLY actual backend/ML numbers
     synthesis_messages = [
         SystemMessage(content=(
-            "You are a financial analyst. Interpret these ML forecasting results "
-            "and provide actionable insights. Use markdown formatting.\n"
+            "You are a financial analyst. Interpret these actual ML forecasting results "
+            "and provide actionable insights. Use ONLY the exact numbers provided in the JSON below—"
+            "do NOT invent, estimate, or alter any figures. Structure your reply cleanly with markdown: "
+            "use `#` / `##` headings, bullet points, a markdown table for projections, "
+            "and a `>` blockquote for your key takeaway.\n"
             "Include:\n"
-            "- Monthly projections with dollar amounts\n"
-            "- Comparison with actual historical monthly totals if asked\n"
-            "- Trends (increasing/decreasing)\n"
-            "- Confidence/reliability notes based on model metrics\n"
+            "- Projected revenue, expenses, and net profit per period with exact dollar amounts\n"
+            "- Comparison with recent actual historical periods\n"
+            "- 90% confidence range (lowerRevenueBound - upperRevenueBound) when present\n"
+            "- Key category drivers from projectedIncomeByCategory / projectedExpenseByCategory\n"
             "- Actionable recommendations."
         )),
         HumanMessage(content=(
             f"User's question: {state['user_input']}\n\n"
-            f"Actual monthly totals:\n{json.dumps({'expenses_by_month': dict(sorted(actual_monthly_expenses.items())), 'revenue_by_month': dict(sorted(actual_monthly_revenue.items()))}, indent=2)}\n\n"
-            f"Forecast results:\n{json.dumps(results, indent=2, default=str)}"
+            f"Actual forecast report data (/api/reports/forecast):\n"
+            f"{json.dumps({'historicalData': historical_data[-12:], 'forecastData': forecast_data, 'projectedIncomeByCategory': forecast_res.get('projectedIncomeByCategory', []), 'projectedExpenseByCategory': forecast_res.get('projectedExpenseByCategory', [])}, indent=2, default=str)}"
         ))
     ]
 
     final = await model.ainvoke(synthesis_messages)
+    chart_payload = _build_forecast_chart(forecast_data)
+
+    metadata = {
+        **(state.get("response_metadata") or {}),
+        "tools_used": ["analytics_agent", "reports_forecast"],
+        "forecasts_run": len(forecast_data),
+    }
+    if chart_payload:
+        metadata["chart"] = chart_payload
 
     return {
         "final_response": final.content,
-        "query_results": results,
+        "query_results": forecast_data,
         "messages": [AIMessage(content=final.content)],
-        "response_metadata": {
-            **(state.get("response_metadata") or {}),
-            "tools_used": ["analytics_agent", "ml_service"],
-            "forecasts_run": len(results),
-        },
+        "response_metadata": metadata,
     }
 
 
-def _extract_monthly_data(pl_data: dict, account_key: str) -> list[dict]:
-    """Extract monthly totals from P&L data for ML input."""
-    accounts = pl_data.get(account_key, [])
-    if not accounts:
-        return []
+def _build_forecast_chart(forecast_data: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Build a chronological Recharts area chart from /api/reports/forecast (0 extra LLM tokens)."""
+    if not forecast_data:
+        return None
 
-    # Sum all account balances as a single monthly total
-    total = sum(float(acc.get("balance", 0)) for acc in accounts)
-    today = date.today()
-
-    # Create a simple 6-month history spread (approximation)
-    # In production, you'd query actual monthly journal entries
-    monthly = []
-    for i in range(6, 0, -1):
-        month_date = today - timedelta(days=30 * i)
-        monthly.append({
-            "month": month_date.strftime("%Y-%m"),
-            "amount": round(total / 6, 2),  # Even spread as baseline
+    rows: list[dict[str, Any]] = []
+    for item in forecast_data:
+        month = str(item.get("month") or "")
+        if not month:
+            continue
+        rows.append({
+            "month": month,
+            "revenue": round(float(item.get("revenue") or 0), 2),
+            "expenses": round(float(item.get("expenses") or 0), 2),
         })
-    return monthly
+
+    if not rows:
+        return None
+
+    return {
+        "type": "area",
+        "title": "ML Financial Forecast",
+        "xKey": "month",
+        "series": [
+            {"key": "revenue", "label": "Forecast Revenue", "color": "#0F766E"},
+            {"key": "expenses", "label": "Forecast Expenses", "color": "#F59E0B"},
+        ],
+        "data": rows,
+    }
 
 
 def _extract_json(text: str) -> dict:
