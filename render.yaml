@@ -1,16 +1,20 @@
 services:
-  # 1. ML Forecasting Service (FastAPI / Python)
+  # 1. ML Forecasting Service (FastAPI / Python + Amazon Chronos-Bolt ONNX)
   - type: web
     name: finflow-ml
     runtime: python
     plan: free
     rootDir: ml-service
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements.txt && python -c "import main; main._ensure_onnx_file()"
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.8"
+      - key: CHRONOS_MODEL_ID
+        value: amazon/chronos-bolt-tiny
+      - key: CHRONOS_ONNX_URL
+        value: https://huggingface.co/camenngo/finflow-chronos-bolt-tiny-onnx/resolve/main/model.onnx
 
   # 2. AI Agent Service (FastAPI / LangGraph / Gemini)
   - type: web

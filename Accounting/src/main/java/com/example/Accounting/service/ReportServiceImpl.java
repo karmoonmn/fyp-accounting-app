@@ -477,11 +477,24 @@ public class ReportServiceImpl implements ReportService {
         List<Map<String, Object>> projectedIncomeByCategory = predictCategories(revByCategory, companyId, "revenue", mlSteps, normPeriod);
         List<Map<String, Object>> projectedExpenseByCategory = predictCategories(expByCategory, companyId, "expense", mlSteps, normPeriod);
 
+        Map<String, Object> modelMetrics = new HashMap<>();
+        if (revRes != null && revRes.getMetrics() != null) {
+            modelMetrics.putAll(revRes.getMetrics());
+            modelMetrics.put("revenueMetrics", revRes.getMetrics());
+        }
+        if (expRes != null && expRes.getMetrics() != null) {
+            modelMetrics.put("expenseMetrics", expRes.getMetrics());
+            if (!modelMetrics.containsKey("model_used")) {
+                modelMetrics.putAll(expRes.getMetrics());
+            }
+        }
+
         return ForecastResponse.builder()
                 .historicalData(historicalDataList)
                 .forecastData(forecastDataList)
                 .projectedIncomeByCategory(projectedIncomeByCategory)
                 .projectedExpenseByCategory(projectedExpenseByCategory)
+                .modelMetrics(modelMetrics.isEmpty() ? null : modelMetrics)
                 .build();
     }
 

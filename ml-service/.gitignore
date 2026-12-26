@@ -24,6 +24,7 @@ logs/
 *.h5
 *.pkl
 *.onnx
+.cache/
 
 # macOS
 .DS_Store

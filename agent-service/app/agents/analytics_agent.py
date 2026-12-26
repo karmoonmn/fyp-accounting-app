@@ -124,7 +124,7 @@ async def analytics_agent(state: AgentState) -> dict[str, Any]:
         HumanMessage(content=(
             f"User's question: {state['user_input']}\n\n"
             f"Actual forecast report data (/api/reports/forecast):\n"
-            f"{json.dumps({'historicalData': historical_data[-12:], 'forecastData': forecast_data, 'projectedIncomeByCategory': forecast_res.get('projectedIncomeByCategory', []), 'projectedExpenseByCategory': forecast_res.get('projectedExpenseByCategory', [])}, indent=2, default=str)}"
+            f"{json.dumps({'modelMetrics': forecast_res.get('modelMetrics'), 'historicalData': historical_data[-12:], 'forecastData': forecast_data, 'projectedIncomeByCategory': forecast_res.get('projectedIncomeByCategory', []), 'projectedExpenseByCategory': forecast_res.get('projectedExpenseByCategory', [])}, indent=2, default=str)}"
         ))
     ]
 

@@ -70,12 +70,12 @@ export default function DashboardLayout({ children, activeNav = 'dashboard' }) {
     { key: 'bank', icon: HiOutlineCreditCard, label: 'Bank Account', onClick: () => navigate('/bank') },
 
     { key: 'reports', icon: HiOutlineChartBar, label: 'Reports', onClick: () => navigate('/reports') },
-    // {
-    //   key: 'analytics',
-    //   icon: HiOutlinePresentationChartLine,
-    //   label: 'Financial Forecast',
-    //   onClick: () => navigate('/analytics'),
-    // },
+    {
+      key: 'analytics',
+      icon: HiOutlinePresentationChartLine,
+      label: 'Financial Forecast',
+      onClick: () => navigate('/analytics'),
+    },
     { key: 'accounts', icon: HiOutlineBookOpen, label: 'Chart of Accounts', onClick: () => navigate('/accounts') },
     { key: 'chats', icon: HiOutlineChatBubbleLeftRight, label: 'Chats', onClick: () => navigate('/chats') },
     // { key: 'quick', icon: HiOutlineSparkles, label: 'Quick Action', onClick: () => navigate('/quick') },
@@ -105,7 +105,9 @@ export default function DashboardLayout({ children, activeNav = 'dashboard' }) {
   const rawRole = me?.role ? String(me.role).toUpperCase() : ''
   const isAdminRole = rawRole === 'ADMIN' || rawRole === 'SUPER_ADMIN'
   const roleLabel = rawRole === 'SUPER_ADMIN' ? 'SUPER ADMIN' : rawRole || ''
-  const visibleNavItems = navItems.filter((item) => item.key !== 'reports' || isAdminRole)
+  const visibleNavItems = navItems.filter(
+    (item) => (item.key !== 'reports' && item.key !== 'analytics') || isAdminRole,
+  )
 
   return (
     <div className="w-full h-screen min-w-[1200px] flex bg-[#F9FAFB] overflow-hidden">

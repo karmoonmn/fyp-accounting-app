@@ -17,4 +17,5 @@ public class ForecastResponse {
     private List<Map<String, Object>> forecastData;   // { "month": "Apr", "revenue": 11000, "expenses": 8500 }
     private List<Map<String, Object>> projectedIncomeByCategory;
     private List<Map<String, Object>> projectedExpenseByCategory;
+    private Map<String, Object> modelMetrics;
 }

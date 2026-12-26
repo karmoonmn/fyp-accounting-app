@@ -6,14 +6,12 @@ import ProfitLossReport from '../../components/reports/ProfitLossReport'
 import BalanceSheetReport from '../../components/reports/BalanceSheetReport'
 import AgingReport from '../../components/reports/AgingReport'
 import ExpenseDashboard from '../../components/reports/ExpenseDashboard'
-import ForecastingDashboard from '../../components/reports/ForecastingDashboard'
 import {
   HiOutlineChartBar,
   HiOutlineBanknotes,
   HiOutlineClock,
   HiOutlineReceiptPercent,
   HiOutlinePresentationChartLine,
-  HiOutlineArrowTrendingUp,
 } from 'react-icons/hi2'
 
 export default function FinancialReports() {
@@ -30,10 +28,7 @@ export default function FinancialReports() {
     { id: 'ar', label: 'A/R Aging', icon: HiOutlineClock, activeClass: 'bg-amber-600 text-white' },
     { id: 'ap', label: 'A/P Aging', icon: HiOutlineReceiptPercent, activeClass: 'bg-rose-600 text-white' },
     { id: 'exp', label: 'Expense Analysis', icon: HiOutlinePresentationChartLine, activeClass: 'bg-violet-600 text-white' },
-    { id: 'forecast', label: 'Forecasting', icon: HiOutlineArrowTrendingUp, activeClass: 'bg-cyan-600 text-white' },
   ]
-
-  const activeTabData = tabs.find(t => t.id === activeTab)
 
   return (
     <DashboardLayout activeNav="reports">
@@ -42,7 +37,7 @@ export default function FinancialReports() {
         <div>
           <h2 className="text-[#111827] text-[28px] font-bold tracking-tight">Financial Reports</h2>
           <p className="mt-1 text-[15px] font-medium text-[#64748B]">
-            Financial statements, aging schedules, expense breakdowns, and forecasts.
+            Financial statements, aging schedules, and expense breakdowns.
           </p>
         </div>
 
@@ -80,7 +75,6 @@ export default function FinancialReports() {
           {activeTab === 'ar' && <AgingReport type="AR" />}
           {activeTab === 'ap' && <AgingReport type="AP" />}
           {activeTab === 'exp' && <ExpenseDashboard />}
-          {activeTab === 'forecast' && <ForecastingDashboard />}
         </div>
       </div>
     </DashboardLayout>
